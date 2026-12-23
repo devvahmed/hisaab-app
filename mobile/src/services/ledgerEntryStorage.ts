@@ -8,6 +8,7 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { formatIsoDate } from '@/ledger-engine';
 import type {
+  AuditRecord,
   LedgerEntry,
   Plan,
   Installment,
@@ -16,6 +17,7 @@ import type {
 
 const ENTRIES_KEY = 'sbortix_ledger_entries_v4';
 const PLANS_KEY   = 'sbortix_plans_v4';
+const AUDIT_KEY   = 'sbortix_audit_log_v4';
 
 type EntriesStore = Record<string, LedgerEntry[]>;
 interface PlanRecord {
@@ -26,6 +28,7 @@ type PlansStore = Record<string, PlanRecord>;
 
 let _entries: EntriesStore | null = null;
 let _plans: PlansStore | null = null;
+let _audit: AuditRecord[] | null = null;
 let _idCounter = 0;
 
 /** Local calendar date formatted as "YYYY-MM-DD" (passed into ledger-engine). */
@@ -99,6 +102,27 @@ async function persistPlans(store: PlansStore): Promise<void> {
   await setItem(PLANS_KEY, JSON.stringify(store));
 }
 
+async function loadAudit(): Promise<AuditRecord[]> {
+  if (_audit) return _audit;
+  const raw = await getItem(AUDIT_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        _audit = parsed as AuditRecord[];
+        return _audit;
+      }
+    } catch {}
+  }
+  _audit = [];
+  return _audit;
+}
+
+async function persistAudit(records: AuditRecord[]): Promise<void> {
+  _audit = records;
+  await setItem(AUDIT_KEY, JSON.stringify(records));
+}
+
 export const LedgerEntryStorage = {
   /** Returns all entries for a single customer (oldest first). */
   async getEntriesForCustomer(customerId: string): Promise<LedgerEntry[]> {
@@ -117,6 +141,25 @@ export const LedgerEntryStorage = {
     const store = await loadEntries();
     const existing = store[entry.customerId] ?? [];
     await persistEntries({ ...store, [entry.customerId]: [...existing, entry] });
+  },
+
+  /** Appends multiple entries atomically for a single customer (e.g. reversal + replacement). */
+  async appendEntries(customerId: string, newEntries: readonly LedgerEntry[]): Promise<void> {
+    if (newEntries.length === 0) return;
+    const store = await loadEntries();
+    const existing = store[customerId] ?? [];
+    await persistEntries({ ...store, [customerId]: [...existing, ...newEntries] });
+  },
+
+  /** Appends an immutable AuditRecord to the audit log. */
+  async addAuditRecord(record: AuditRecord): Promise<void> {
+    const records = await loadAudit();
+    await persistAudit([...records, record]);
+  },
+
+  /** Returns all saved audit log records (oldest first). */
+  async getAuditRecords(): Promise<AuditRecord[]> {
+    return loadAudit();
   },
 
   /** Returns the plan + installments for a customer, or null. */
@@ -166,11 +209,13 @@ export const LedgerEntryStorage = {
     await persistPlans(pStore);
   },
 
-  /** Clears all ledger entries and plans. */
+  /** Clears all ledger entries, plans, and audit log records. */
   async clear(): Promise<void> {
     _entries = {};
     _plans = {};
+    _audit = [];
     await persistEntries({});
     await persistPlans({});
+    await persistAudit([]);
   },
 };

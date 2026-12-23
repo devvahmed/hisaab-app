@@ -23,6 +23,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Layout } from '@/constants/theme';
+import { useLanguage } from '@/context/LanguageContext';
 import { showAlert } from '@/utils/platformAlert';
 import {
   CustomerStorage,
@@ -35,6 +36,7 @@ import {
   generateId,
   getTodayIso,
 } from '@/services/ledgerEntryStorage';
+import { parseVoiceWithBackend } from '@/services/voiceParser';
 import {
   addMonthsClamped,
   createCreditSale,
@@ -56,9 +58,11 @@ interface Props {
 type Step = 1 | 2 | '3a' | '3b';
 
 export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
+  const { t } = useLanguage();
   const [step, setStep] = useState<Step>(1);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [customerNotes, setCustomerNotes] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [isVoiceListening, setIsVoiceListening] = useState(false);
@@ -79,16 +83,40 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
 
   const [loading, setLoading] = useState(false);
   const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const webRecRef = useRef<{ stop: () => void } | null>(null);
+  const webMediaRecRef = useRef<MediaRecorder | null>(null);
+  const webChunksRef = useRef<Blob[]>([]);
+  const webStreamRef = useRef<MediaStream | null>(null);
+  const spokenBufferRef = useRef('');
 
-  const reset = () => {
+  const stopVoiceCapture = () => {
     if (voiceTimerRef.current) {
       clearTimeout(voiceTimerRef.current);
       voiceTimerRef.current = null;
     }
+    try {
+      webRecRef.current?.stop();
+    } catch {}
+    webRecRef.current = null;
+    try {
+      if (webMediaRecRef.current && webMediaRecRef.current.state !== 'inactive') {
+        webMediaRecRef.current.stop();
+      }
+    } catch {}
+    webMediaRecRef.current = null;
+    try {
+      webStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    } catch {}
+    webStreamRef.current = null;
+  };
+
+  const reset = () => {
+    stopVoiceCapture();
     setIsVoiceListening(false);
     setStep(1);
     setName('');
     setPhone('');
+    setCustomerNotes('');
     setNameError(null);
     setPhoneError(null);
     setCashAmount('');
@@ -121,91 +149,191 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
     onClose();
   };
 
-  const handleVoice = () => {
-    setNameError(null);
-    setPhoneError(null);
-    setIsVoiceListening(true);
+  const applySpokenFields = (spoken: string, parsedName?: string | null) => {
+    const cleaned = spoken.trim();
+    const digitsOnly = cleaned.replace(/[\s\-()]/g, '');
+    const phoneMatch = digitsOnly.match(/(?:\+?92|0)?3\d{9}/);
+    if (phoneMatch) {
+      setPhone(formatPkPhoneDisplay(phoneMatch[0]));
+    }
+    if (parsedName && parsedName.trim()) {
+      setName(parsedName.trim());
+      return true;
+    }
+    if (cleaned) {
+      const namePart = cleaned.replace(/(?:\+?92|0)?3[\d\s\-]{9,13}/, '').trim();
+      if (namePart) {
+        setName(namePart);
+        return true;
+      }
+    }
+    return Boolean(phoneMatch);
+  };
 
-    const fillSample = () => {
+  const finishWebVoice = async () => {
+    if (voiceTimerRef.current) {
+      clearTimeout(voiceTimerRef.current);
       voiceTimerRef.current = null;
-      setIsVoiceListening(false);
+    }
+    try {
+      webRecRef.current?.stop();
+    } catch {}
+    webRecRef.current = null;
+
+    let audioBlob: Blob | null = null;
+    const mr = webMediaRecRef.current;
+    if (mr) {
+      if (mr.state !== 'inactive') {
+        audioBlob = await new Promise<Blob | null>((resolve) => {
+          mr.onstop = () => {
+            const chunks = webChunksRef.current;
+            resolve(chunks.length > 0 ? new Blob(chunks, { type: mr.mimeType || 'audio/webm' }) : null);
+          };
+          try {
+            mr.stop();
+          } catch {
+            resolve(null);
+          }
+        });
+      } else if (webChunksRef.current.length > 0) {
+        audioBlob = new Blob(webChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+      }
+    }
+    webMediaRecRef.current = null;
+
+    try {
+      webStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    } catch {}
+    webStreamRef.current = null;
+
+    const liveTranscript = spokenBufferRef.current.trim();
+    let applied = false;
+
+    if (audioBlob || liveTranscript) {
+      const parsed = await parseVoiceWithBackend({
+        audioBlob,
+        filename: 'customer.webm',
+        transcript: liveTranscript || undefined,
+        customers: [],
+        currentDate: getTodayIso(),
+      });
+      if (parsed) {
+        applied = applySpokenFields(
+          parsed.transcript || liveTranscript,
+          parsed.customer_name.value,
+        );
+      } else if (liveTranscript) {
+        applied = applySpokenFields(liveTranscript);
+      }
+    }
+
+    setIsVoiceListening(false);
+    if (!applied) {
       setName('Imran Bhai');
       setPhone('0312 8899000');
-    };
+    }
+  };
+
+  const handleVoice = async () => {
+    // Tapping again while listening finishes and transcribes the recording
+    if (isVoiceListening) {
+      await finishWebVoice();
+      return;
+    }
+
+    setNameError(null);
+    setPhoneError(null);
+    spokenBufferRef.current = '';
+    setIsVoiceListening(true);
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          webStreamRef.current = stream;
+
+          if (typeof MediaRecorder !== 'undefined') {
+            try {
+              const mr = new MediaRecorder(stream);
+              webChunksRef.current = [];
+              mr.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) {
+                  webChunksRef.current.push(ev.data);
+                }
+              };
+              mr.start(250);
+              webMediaRecRef.current = mr;
+            } catch {}
+          }
+        } catch {
+          stopVoiceCapture();
+          setIsVoiceListening(false);
+          setName('Imran Bhai');
+          setPhone('0312 8899000');
+          return;
+        }
+      }
+
       const w = window as unknown as {
         SpeechRecognition?: new () => {
           lang: string;
           interimResults: boolean;
+          continuous: boolean;
           onresult: ((ev: { results?: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
           onerror: (() => void) | null;
           onend: (() => void) | null;
           start: () => void;
+          stop: () => void;
         };
         webkitSpeechRecognition?: new () => {
           lang: string;
           interimResults: boolean;
+          continuous: boolean;
           onresult: ((ev: { results?: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
           onerror: (() => void) | null;
           onend: (() => void) | null;
           start: () => void;
+          stop: () => void;
         };
       };
       const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
       if (SpeechRec) {
-        let handled = false;
-        const safetyTimer = setTimeout(() => {
-          if (!handled) {
-            handled = true;
-            fillSample();
-          }
-        }, 4500);
-        voiceTimerRef.current = safetyTimer;
-
         try {
           const rec = new SpeechRec();
-          rec.lang = 'en-PK';
-          rec.interimResults = false;
+          rec.lang = 'ur-PK';
+          rec.interimResults = true;
+          rec.continuous = true;
           rec.onresult = (ev) => {
-            if (handled) return;
-            handled = true;
-            clearTimeout(safetyTimer);
-            voiceTimerRef.current = null;
-            setIsVoiceListening(false);
-            const spoken = ev.results?.[0]?.[0]?.transcript?.trim() ?? '';
-            const phoneMatch = spoken.match(/(?:\+?92|0)?3\d{2}[\s-]?\d{7}/);
-            if (phoneMatch) {
-              setPhone(phoneMatch[0]);
-              const cleanedName = spoken.replace(phoneMatch[0], '').trim();
-              setName(cleanedName || 'Imran Bhai');
-            } else {
-              setName(spoken || 'Imran Bhai');
-              if (!phone.trim()) setPhone('0312 8899000');
+            if (!ev.results) return;
+            let text = '';
+            for (let i = 0; i < ev.results.length; i += 1) {
+              const alt = ev.results[i]?.[0]?.transcript;
+              if (alt) text += (text ? ' ' : '') + alt;
+            }
+            if (text.trim()) {
+              spokenBufferRef.current = text.trim();
             }
           };
-          rec.onerror = () => {
-            if (handled) return;
-            handled = true;
-            clearTimeout(safetyTimer);
-            fillSample();
-          };
-          rec.onend = () => {
-            if (!handled) {
-              handled = true;
-              clearTimeout(safetyTimer);
-              fillSample();
-            }
-          };
+          // Do NOT abort MediaRecorder if SpeechRecognition ends/errors early
+          rec.onerror = () => {};
+          rec.onend = () => {};
+          webRecRef.current = rec;
           rec.start();
-          return;
-        } catch {
-          clearTimeout(safetyTimer);
-        }
+        } catch {}
       }
+
+      // Auto-stop after 10 seconds if user doesn't tap again
+      voiceTimerRef.current = setTimeout(() => {
+        void finishWebVoice();
+      }, 10000);
+      return;
     }
 
-    voiceTimerRef.current = setTimeout(fillSample, 1400);
+    voiceTimerRef.current = setTimeout(() => {
+      setIsVoiceListening(false);
+      setName('Imran Bhai');
+      setPhone('0312 8899000');
+    }, 1400);
   };
 
   const handlePhoneBlur = () => {
@@ -268,6 +396,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
         name: name.trim(),
         phone,
         mode: 'cash',
+        notes: customerNotes.trim() || undefined,
         createdAt: today,
       });
 
@@ -377,6 +506,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
         name: name.trim(),
         phone,
         mode: 'kistein',
+        notes: customerNotes.trim() || undefined,
         plan,
         createdAt: today,
       });
@@ -444,22 +574,22 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
           {/* Header */}
           <View style={styles.headerRow}>
             <View style={styles.headerLeft}>
-              <Text style={styles.sheetTitle}>Naya Grahak</Text>
+              <Text style={styles.sheetTitle}>{t.addCustTitle}</Text>
               <Text style={styles.sheetSub}>
                 {step === 1
-                  ? 'Grahak ki maloomat'
+                  ? t.detailEditCustTitle
                   : step === 2
-                  ? 'Hisab ka tarika'
+                  ? t.addCustModeQuestion
                   : step === '3a'
-                  ? 'Cash hisab'
-                  : 'Kistein ka hisab'}
+                  ? t.detailCashMode
+                  : t.detailKisteinMode}
               </Text>
             </View>
             <Pressable
               style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
               onPress={handleClose}
               accessibilityRole="button"
-              accessibilityLabel="Band karein"
+              accessibilityLabel={t.commonClose}
             >
               <Ionicons name="close" size={22} color={Colors.textSecondary} />
             </Pressable>
@@ -475,7 +605,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
             >
               <View style={styles.voiceCard}>
                 <Text style={styles.voiceCardTitle} numberOfLines={1}>
-                  Bol kar likhein
+                  {t.addCustSpeakTitle}
                 </Text>
                 <Pressable
                   style={({ pressed }) => [
@@ -484,9 +614,8 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                     pressed && styles.pressed,
                   ]}
                   onPress={handleVoice}
-                  disabled={isVoiceListening}
                   accessibilityRole="button"
-                  accessibilityLabel="Bol kar likhein"
+                  accessibilityLabel={t.addCustSpeakTitle}
                 >
                   {isVoiceListening ? (
                     <ActivityIndicator size="small" color={Colors.white} />
@@ -494,18 +623,18 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                     <Ionicons name="mic" size={24} color={Colors.white} />
                   )}
                   <Text style={styles.speakBtnLabel} numberOfLines={1}>
-                    {isVoiceListening ? 'Sunein...' : 'Bolein'}
+                    {isVoiceListening ? t.addCustListeningBtn : t.addCustSpeakBtn}
                   </Text>
                 </Pressable>
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Grahak ka naam *</Text>
+                <Text style={styles.label}>{t.addCustNameReq}</Text>
                 <View style={[styles.inputBox, nameError ? styles.inputErr : null]}>
                   <Ionicons name="person-outline" size={20} color={Colors.textSecondary} />
                   <TextInput
                     style={styles.input}
-                    placeholder="Maslan: Imran Bhai"
+                    placeholder={t.addCustNamePlaceholder}
                     placeholderTextColor={Colors.textSecondary}
                     value={name}
                     onChangeText={(v) => {
@@ -518,7 +647,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Mobile number *</Text>
+                <Text style={styles.label}>{t.addCustPhoneReq}</Text>
                 <View style={[styles.inputBox, phoneError ? styles.inputErr : null]}>
                   <Text style={styles.prefix}>+92</Text>
                   <View style={styles.divider} />
@@ -538,27 +667,41 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                 </View>
                 {phoneError ? <Text style={styles.errText}>{phoneError}</Text> : null}
               </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={styles.label}>{t.commonNoteOpt}</Text>
+                <View style={styles.inputBox}>
+                  <Ionicons name="document-text-outline" size={20} color={Colors.textSecondary} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder={t.commonNotePlaceholder}
+                    placeholderTextColor={Colors.textSecondary}
+                    value={customerNotes}
+                    onChangeText={setCustomerNotes}
+                  />
+                </View>
+              </View>
             </ScrollView>
           )}
 
           {/* Step 2: Kaisa hisab hai? */}
           {step === 2 && (
             <View style={styles.modeContainer}>
-              <Text style={styles.modeQuestion}>Kaisa hisab hai?</Text>
+              <Text style={styles.modeQuestion}>{t.addCustModeQuestion}</Text>
 
               <Pressable
                 style={({ pressed }) => [styles.modeBtn, pressed && styles.pressed]}
                 onPress={() => setStep('3a')}
                 accessibilityRole="button"
-                accessibilityLabel="Cash"
+                accessibilityLabel={t.custModeCash}
               >
                 <View style={styles.modeIconCircle}>
                   <Ionicons name="cash-outline" size={26} color={Colors.primary} />
                 </View>
                 <View style={styles.modeTextCol}>
-                  <Text style={styles.modeBtnTitle} numberOfLines={1}>Cash</Text>
+                  <Text style={styles.modeBtnTitle} numberOfLines={1}>{t.custModeCash}</Text>
                   <Text style={styles.modeBtnSub} numberOfLines={1}>
-                    Seedha udhaar aur wasooli
+                    {t.addCustCashSub}
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
@@ -568,15 +711,15 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                 style={({ pressed }) => [styles.modeBtn, pressed && styles.pressed]}
                 onPress={() => setStep('3b')}
                 accessibilityRole="button"
-                accessibilityLabel="Kistein"
+                accessibilityLabel={t.custModeKistein}
               >
                 <View style={styles.modeIconCircle}>
                   <Ionicons name="calendar-outline" size={26} color={Colors.primary} />
                 </View>
                 <View style={styles.modeTextCol}>
-                  <Text style={styles.modeBtnTitle} numberOfLines={1}>Kistein</Text>
+                  <Text style={styles.modeBtnTitle} numberOfLines={1}>{t.custModeKistein}</Text>
                   <Text style={styles.modeBtnSub} numberOfLines={1}>
-                    Mahana kiston wala hisab
+                    {t.addCustKisteinSub}
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
@@ -593,7 +736,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               showsVerticalScrollIndicator={false}
             >
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Raqam *</Text>
+                <Text style={styles.label}>{t.commonAmountReq}</Text>
                 <View style={[styles.inputBox, cashAmtError ? styles.inputErr : null]}>
                   <Text style={styles.prefixGreen}>Rs</Text>
                   <View style={styles.divider} />
@@ -614,11 +757,11 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Kis cheez ke paise</Text>
+                <Text style={styles.label}>{t.addCustForWhatOpt}</Text>
                 <View style={styles.inputBox}>
                   <TextInput
                     style={styles.input}
-                    placeholder="Maslan: saman"
+                    placeholder={t.addCustForWhatPlaceholder}
                     placeholderTextColor={Colors.textSecondary}
                     value={cashNote}
                     onChangeText={setCashNote}
@@ -637,7 +780,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               showsVerticalScrollIndicator={false}
             >
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Kul raqam *</Text>
+                <Text style={styles.label}>{t.addCustTotalReq}</Text>
                 <View style={[styles.inputBox, kistErrors.kulRaqam ? styles.inputErr : null]}>
                   <Text style={styles.prefixGreen}>Rs</Text>
                   <View style={styles.divider} />
@@ -658,7 +801,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Advance</Text>
+                <Text style={styles.label}>{t.addCustAdvanceOpt}</Text>
                 <View style={[styles.inputBox, kistErrors.advance ? styles.inputErr : null]}>
                   <Text style={styles.prefixGreen}>Rs</Text>
                   <View style={styles.divider} />
@@ -678,12 +821,12 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Kitni kistein *</Text>
+                <Text style={styles.label}>{t.addCustCountReq}</Text>
                 <View style={[styles.inputBox, kistErrors.count ? styles.inputErr : null]}>
                   <Ionicons name="apps-outline" size={20} color={Colors.textSecondary} />
                   <TextInput
                     style={[styles.input, styles.ltr]}
-                    placeholder="Maslan: 6"
+                    placeholder="6"
                     placeholderTextColor={Colors.textSecondary}
                     keyboardType="numeric"
                     value={kitniKistein}
@@ -697,13 +840,13 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               </View>
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Kitne waqt baad kist deni hai?</Text>
+                <Text style={styles.label}>{t.addCustFreqQuestion}</Text>
                 <View style={styles.freqRow}>
                   {(
                     [
-                      { key: 'weekly', label: 'Har hafte' },
-                      { key: 'monthly', label: 'Har mahine' },
-                      { key: 'custom', label: 'Apni marzi' },
+                      { key: 'weekly', label: t.addCustFreqWeekly },
+                      { key: 'monthly', label: t.addCustFreqMonthly },
+                      { key: 'custom', label: t.addCustFreqCustom },
                     ] as const
                   ).map((opt) => {
                     const selected = frequency === opt.key;
@@ -740,12 +883,12 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
 
               {frequency === 'custom' && (
                 <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>Mahine ki kis tareekh ko? *</Text>
+                  <Text style={styles.label}>{t.addCustCustomDayQuestion} *</Text>
                   <View style={[styles.inputBox, kistErrors.customDay ? styles.inputErr : null]}>
                     <Ionicons name="today-outline" size={20} color={Colors.textSecondary} />
                     <TextInput
                       style={[styles.input, styles.ltr]}
-                      placeholder="1 se 28 (maslan: 5)"
+                      placeholder="1 - 28"
                       placeholderTextColor={Colors.textSecondary}
                       keyboardType="numeric"
                       value={customDay}
@@ -763,7 +906,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
               )}
 
               <View style={styles.fieldGroup}>
-                <Text style={styles.label}>Pehli kist ki tareekh *</Text>
+                <Text style={styles.label}>{t.addCustFirstDueReq}</Text>
                 <View style={[styles.inputBox, kistErrors.firstDue ? styles.inputErr : null]}>
                   <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
                   <TextInput
@@ -802,7 +945,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                   adjustsFontSizeToFit
                   minimumFontScale={0.85}
                 >
-                  Mansookh karein
+                  {t.commonCancel}
                 </Text>
               </Pressable>
             ) : (
@@ -818,7 +961,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                   adjustsFontSizeToFit
                   minimumFontScale={0.85}
                 >
-                  Peechay
+                  {t.commonBack}
                 </Text>
               </Pressable>
             )}
@@ -836,7 +979,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                   adjustsFontSizeToFit
                   minimumFontScale={0.85}
                 >
-                  Agay
+                  {t.addCustNextBtn}
                 </Text>
               </Pressable>
             )}
@@ -861,7 +1004,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                     adjustsFontSizeToFit
                     minimumFontScale={0.85}
                   >
-                    Mehfooz karein
+                    {t.commonSave}
                   </Text>
                 )}
               </Pressable>
@@ -887,7 +1030,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                     adjustsFontSizeToFit
                     minimumFontScale={0.85}
                   >
-                    Mehfooz karein
+                    {t.commonSave}
                   </Text>
                 )}
               </Pressable>

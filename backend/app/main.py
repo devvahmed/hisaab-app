@@ -1,0 +1,96 @@
+import uuid
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.core.config import settings
+from app.api.v1.auth import router as auth_v1_router
+from app.api.v1.voice import router as voice_v1_router
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    version=settings.VERSION,
+    description="FastAPI Backend for Sbortix WhatsApp Agent & Voice Udhaar Ledger",
+)
+
+# Enable CORS for React Native Expo / Web clients
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# PRD Section 12 Error Format Handler for HTTPException
+@app.exception_handler(HTTPException)
+async def custom_http_exception_handler(request: Request, exc: HTTPException):
+    if isinstance(exc.detail, dict) and "code" in exc.detail:
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.detail})
+    
+    trace_id = uuid.uuid4().hex[:12]
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": "HTTP_ERROR",
+                "message": str(exc.detail),
+                "retryable": exc.status_code in (408, 429, 500, 502, 503, 504),
+                "field": None,
+                "trace_id": trace_id,
+            }
+        },
+    )
+
+# PRD Section 12 Error Format Handler for Validation Errors
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    trace_id = uuid.uuid4().hex[:12]
+    errors = exc.errors()
+    first_error = errors[0] if errors else {}
+    loc = first_error.get("loc", [])
+    field_name = str(loc[-1]) if loc else None
+    msg = first_error.get("msg", "Validation error")
+    if "Value error, " in msg:
+        msg = msg.replace("Value error, ", "")
+
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": msg,
+                "retryable": False,
+                "field": field_name,
+                "trace_id": trace_id,
+            }
+        },
+    )
+
+# 1. Mount at /api/v1 (PRD Section 12 Specification: Base path /api/v1)
+app.include_router(auth_v1_router, prefix="/api/v1")
+app.include_router(voice_v1_router, prefix="/api/v1")
+
+# 2. Also mount at root for direct /auth convenience
+app.include_router(auth_v1_router)
+
+@app.get("/")
+def root():
+    return {
+        "status": "online",
+        "app": settings.PROJECT_NAME,
+        "version": settings.VERSION,
+        "api_v1": "/api/v1",
+        "docs": "/docs",
+        "dev_mode": settings.DEV_MODE,
+        "fixed_dev_otp": settings.FIXED_DEV_OTP,
+    }
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
