@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Layout } from '@/constants/theme';
+import { useLanguage } from '@/context/LanguageContext';
 import { CustomerStorage, Customer, formatPkPhoneDisplay } from '@/services/customerStorage';
 import { LedgerEntryStorage, getTodayIso } from '@/services/ledgerEntryStorage';
 import { getBalance, getInstallmentStatus, paisaToRupees } from '@/ledger-engine';
@@ -24,26 +25,32 @@ import { AddCustomerModal } from '@/components';
 
 export default function CustomersScreen() {
   const router = useRouter();
+  const { t } = useLanguage();
 
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [archivedCustomers, setArchivedCustomers] = useState<Customer[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const [balanceMap, setBalanceMap] = useState<Record<string, number>>({});
   const [overdueMap, setOverdueMap] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const all = await CustomerStorage.getAll();
+    const [all, archived] = await Promise.all([
+      CustomerStorage.getAll(),
+      CustomerStorage.getArchived(),
+    ]);
     const today = getTodayIso();
 
     const balances: Record<string, number> = {};
     const overdues: Record<string, boolean> = {};
 
     await Promise.all(
-      all.map(async (c) => {
+      [...all, ...archived].map(async (c) => {
         const ents = await LedgerEntryStorage.getEntriesForCustomer(c.id);
         balances[c.id] = getBalance(ents);
 
-        if (c.mode === 'kistein') {
+        if (c.mode === 'kistein' && !c.archivedAt) {
           const rec = await LedgerEntryStorage.getPlanForCustomer(c.id);
           overdues[c.id] = rec
             ? rec.installments.some((inst) => getInstallmentStatus(inst, today) === 'overdue')
@@ -55,6 +62,7 @@ export default function CustomersScreen() {
     );
 
     setCustomers(all);
+    setArchivedCustomers(archived);
     setBalanceMap(balances);
     setOverdueMap(overdues);
   }, []);
@@ -91,18 +99,18 @@ export default function CustomersScreen() {
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.titleRow}>
-          <Text style={styles.headerTitle}>Grahak</Text>
+          <Text style={styles.headerTitle}>{t.custListTitle}</Text>
           <Text style={styles.countText}>({customers.length})</Text>
         </View>
         <Pressable
           style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
           onPress={() => setIsAddModalOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel="Naya Grahak"
+          accessibilityLabel={t.addCustTitle}
         >
           <Ionicons name="person-add" size={18} color={Colors.white} />
           <Text style={styles.addBtnText} numberOfLines={1}>
-            Naya Grahak
+            {t.addCustTitle}
           </Text>
         </Pressable>
       </View>
@@ -113,7 +121,7 @@ export default function CustomersScreen() {
           <Ionicons name="search" size={20} color={Colors.textSecondary} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Naam ya number dhundein..."
+            placeholder={t.custSearchPlaceholder}
             placeholderTextColor={Colors.textSecondary}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -123,7 +131,7 @@ export default function CustomersScreen() {
               style={styles.clearBtn}
               onPress={() => setSearchQuery('')}
               accessibilityRole="button"
-              accessibilityLabel="Search saaf karein"
+              accessibilityLabel={t.commonClose}
             >
               <Ionicons name="close-circle" size={20} color={Colors.textSecondary} />
             </Pressable>
@@ -143,7 +151,7 @@ export default function CustomersScreen() {
               <Ionicons name="people-outline" size={40} color={Colors.textSecondary} />
             </View>
             <Text style={styles.emptyTitle}>
-              {searchQuery ? 'Koi grahak nahi mila' : 'Abhi koi grahak nahi'}
+              {searchQuery ? t.custNoneFound : t.custNoneYet}
             </Text>
             <Pressable
               style={({ pressed }) => [styles.emptyAddBtn, pressed && styles.pressed]}
@@ -152,7 +160,7 @@ export default function CustomersScreen() {
             >
               <Ionicons name="person-add" size={18} color={Colors.white} />
               <Text style={styles.emptyAddBtnText} numberOfLines={1}>
-                Naya Grahak
+                {t.addCustTitle}
               </Text>
             </Pressable>
           </View>
@@ -212,7 +220,7 @@ export default function CustomersScreen() {
                       ]}
                       numberOfLines={1}
                     >
-                      {customer.mode === 'kistein' ? 'Kistein' : 'Cash'}
+                      {customer.mode === 'kistein' ? t.custModeKistein : t.custModeCash}
                     </Text>
                   </View>
                 </View>
@@ -231,6 +239,71 @@ export default function CustomersScreen() {
               </Pressable>
             );
           })
+        )}
+
+        {archivedCustomers.length > 0 && (
+          <View style={styles.archiveWrap}>
+            <Pressable
+              style={({ pressed }) => [styles.archiveToggleBtn, pressed && styles.pressed]}
+              onPress={() => setShowArchived((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel="Archive grahak dekhein"
+            >
+              <Ionicons
+                name={showArchived ? 'chevron-up' : 'archive-outline'}
+                size={18}
+                color={Colors.textSecondary}
+              />
+              <Text style={styles.archiveToggleText}>
+                {showArchived
+                  ? t.custHideArchived
+                  : t.custShowArchived(archivedCustomers.length)}
+              </Text>
+            </Pressable>
+
+            {showArchived &&
+              archivedCustomers.map((customer) => {
+                const baqayaPaisa = balanceMap[customer.id] ?? 0;
+                const initials = customer.name
+                  .trim()
+                  .split(/\s+/)
+                  .map((w) => w[0]?.toUpperCase() ?? '')
+                  .slice(0, 2)
+                  .join('');
+
+                return (
+                  <Pressable
+                    key={customer.id}
+                    style={({ pressed }) => [styles.archivedCard, pressed && styles.cardPressed]}
+                    onPress={() =>
+                      router.push({ pathname: '/customer-detail', params: { id: customer.id } } as never)
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={`${customer.name} ka archive hisab dekho`}
+                  >
+                    <View style={styles.cardLeft}>
+                      <View style={styles.archivedAvatar}>
+                        <Text style={styles.archivedAvatarText}>{initials || '?'}</Text>
+                      </View>
+                      <View style={styles.cardInfo}>
+                        <Text style={styles.archivedName} numberOfLines={1}>
+                          {customer.name}
+                        </Text>
+                        <Text style={styles.custPhone} numberOfLines={1}>
+                          {formatPkPhoneDisplay(customer.phone)}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.cardRight}>
+                      <Text style={styles.archivedBalance}>
+                        {paisaToRupees(baqayaPaisa)}
+                      </Text>
+                      <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+          </View>
         )}
       </ScrollView>
 
@@ -363,4 +436,42 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   emptyAddBtnText: { color: Colors.white, fontSize: 14, fontWeight: '700' },
+
+  archiveWrap: { marginTop: 8, gap: 10 },
+  archiveToggleBtn: {
+    minHeight: Layout.minLinkTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: Layout.borderRadius.full,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: 14,
+  },
+  archiveToggleText: { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
+  archivedCard: {
+    borderRadius: 16,
+    padding: 12,
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    opacity: 0.85,
+  },
+  archivedAvatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  archivedAvatarText: { fontSize: 14, fontWeight: '700', color: Colors.textSecondary },
+  archivedName: { fontSize: 15, fontWeight: '700', color: Colors.textSecondary },
+  archivedBalance: { fontSize: 15, fontWeight: '700', color: Colors.textSecondary },
 });

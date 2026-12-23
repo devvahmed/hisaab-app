@@ -8,3 +8,8 @@ export const AuthConfig = {
   OTP_RESEND_SECONDS: 30,
   DEFAULT_CITY: 'Karachi',
 } as const;
+
+export const ApiConfig = {
+  BASE_URL: (process.env.EXPO_PUBLIC_API_BASE_URL || '').replace(/\/+$/, ''),
+  VOICE_TIMEOUT_MS: 8000,
+} as const;

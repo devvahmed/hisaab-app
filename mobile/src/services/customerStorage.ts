@@ -25,6 +25,8 @@ export interface Customer {
   name: string;
   phone: string;
   mode: 'cash' | 'kistein';
+  notes?: string;
+  archivedAt?: string | null;
   plan?: Plan; // only present when mode === 'kistein'
   createdAt: string;
 }
@@ -201,7 +203,7 @@ async function load(): Promise<Customer[]> {
   let raw: string | null = null;
   if (Platform.OS === 'web') {
     if (typeof localStorage !== 'undefined') {
-      try { raw = localStorage.getItem(STORAGE_KEY); } catch {}
+      try { raw = localStorage.getItem(STORAGE_KEY); } catch { }
     }
   } else {
     try { raw = await SecureStore.getItemAsync(STORAGE_KEY); } catch { }
@@ -226,8 +228,21 @@ async function load(): Promise<Customer[]> {
 }
 
 export const CustomerStorage = {
+  /** Returns active (non-archived) customers. */
   async getAll(): Promise<Customer[]> {
+    const list = await load();
+    return list.filter((c) => !c.archivedAt);
+  },
+
+  /** Returns all customers including archived ones (used for detail views & duplicate checks). */
+  async getAllIncludingArchived(): Promise<Customer[]> {
     return load();
+  },
+
+  /** Returns archived customers only. */
+  async getArchived(): Promise<Customer[]> {
+    const list = await load();
+    return list.filter((c) => Boolean(c.archivedAt));
   },
 
   async addCustomer(params: {
@@ -235,6 +250,7 @@ export const CustomerStorage = {
     name: string;
     phone: string;
     mode: 'cash' | 'kistein';
+    notes?: string;
     plan?: Plan;
     createdAt?: string;
   }): Promise<{ success: boolean; customer?: Customer; error?: string; errorField?: 'name' | 'phone' }> {
@@ -258,17 +274,94 @@ export const CustomerStorage = {
       return { success: false, error: 'Yeh number pehle se mojood hai', errorField: 'phone' };
     }
 
+    const trimmedNotes = params.notes?.trim() ?? '';
     const newCustomer: Customer = {
       id: params.id ?? generateId('cust'),
       name: trimmedName,
       phone: canonicalPhone,
       mode: params.mode,
+      ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+      archivedAt: null,
       ...(params.mode === 'kistein' && params.plan ? { plan: params.plan } : {}),
       createdAt: params.createdAt ?? getTodayIso(),
     };
 
     await persist([newCustomer, ...list]);
     return { success: true, customer: newCustomer };
+  },
+
+  /** Updates a customer's editable profile fields (name, phone, optional notes). */
+  async updateCustomer(
+    id: string,
+    params: { name: string; phone: string; notes?: string },
+  ): Promise<{ success: boolean; customer?: Customer; error?: string; errorField?: 'name' | 'phone' }> {
+    const list = await load();
+    const idx = list.findIndex((c) => c.id === id);
+    if (idx === -1) {
+      return { success: false, error: 'Grahak nahi mila' };
+    }
+
+    const trimmedName = params.name.trim();
+    if (!trimmedName) {
+      return { success: false, error: 'Grahak ka naam likhein', errorField: 'name' };
+    }
+
+    const canonicalPhone = normalizePkPhone(params.phone);
+    if (!canonicalPhone) {
+      return { success: false, error: 'Number theek nahi, dobara likhein', errorField: 'phone' };
+    }
+
+    const duplicate = list.find((c) => {
+      if (c.id === id) return false;
+      const ex = normalizePkPhone(c.phone);
+      return ex ? ex === canonicalPhone : c.phone === canonicalPhone;
+    });
+    if (duplicate) {
+      return { success: false, error: 'Yeh number pehle se mojood hai', errorField: 'phone' };
+    }
+
+    const trimmedNotes = params.notes?.trim() ?? '';
+    const existing = list[idx];
+    const updatedCustomer: Customer = {
+      ...existing,
+      name: trimmedName,
+      phone: canonicalPhone,
+      notes: trimmedNotes || undefined,
+    };
+
+    const next = list.map((c) => (c.id === id ? updatedCustomer : c));
+    await persist(next);
+    return { success: true, customer: updatedCustomer };
+  },
+
+  /** Soft-archives a customer without deleting ledger history or plans (FR-04). */
+  async archiveCustomer(id: string, archivedAt: string): Promise<Customer | null> {
+    const list = await load();
+    const existing = list.find((c) => c.id === id);
+    if (!existing) return null;
+    const updated: Customer = { ...existing, archivedAt };
+    await persist(list.map((c) => (c.id === id ? updated : c)));
+    return updated;
+  },
+
+  /** Restores an archived customer back to the active list. */
+  async unarchiveCustomer(id: string): Promise<Customer | null> {
+    const list = await load();
+    const existing = list.find((c) => c.id === id);
+    if (!existing) return null;
+    const updated: Customer = { ...existing, archivedAt: null };
+    await persist(list.map((c) => (c.id === id ? updated : c)));
+    return updated;
+  },
+
+  /** Sets mode to "kistein" and attaches a new installment plan to an existing customer. */
+  async attachPlan(id: string, plan: Plan): Promise<Customer | null> {
+    const list = await load();
+    const existing = list.find((c) => c.id === id);
+    if (!existing) return null;
+    const updated: Customer = { ...existing, mode: 'kistein', plan };
+    await persist(list.map((c) => (c.id === id ? updated : c)));
+    return updated;
   },
 
   async resetToDefault(): Promise<Customer[]> {

@@ -1,18 +1,29 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import { Colors, Layout } from '@/constants/theme';
 import { useLanguage } from '@/context/LanguageContext';
+import { CustomerStorage } from '@/services/customerStorage';
+import { getTodayIso } from '@/services/ledgerEntryStorage';
+import { parseVoiceWithBackend } from '@/services/voiceParser';
 
 const SAMPLE_SENTENCE = 'Ali ko 20 hazar ka phone diya, 5 hazar advance, baqi 5 kiston mein';
+const MAX_RECORD_SECONDS = 30; // FR-14 / US-05
 
 type SpeechRecLike = {
   lang: string;
@@ -31,22 +42,155 @@ export default function VoiceRecordingScreen() {
   const [seconds, setSeconds] = useState(0);
   const [transcript, setTranscript] = useState('');
   const [micMode, setMicMode] = useState<'listening' | 'fallback' | 'ready'>('listening');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Native audio recorder (16kHz mono m4a)
+  const audioRecorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    bitRate: 32000,
+  });
+
+  // Web refs
   const recognitionRef = useRef<SpeechRecLike | null>(null);
-  const streamRef = useRef<{ getTracks: () => Array<{ stop: () => void }> } | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const webChunksRef = useRef<Blob[]>([]);
+  const doneTriggeredRef = useRef(false);
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const stopAllCapture = useCallback(async (): Promise<{
+    audioUri?: string | null;
+    audioBlob?: Blob | null;
+  }> => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {}
 
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      return;
+    let audioBlob: Blob | null = null;
+    if (Platform.OS === 'web' && mediaRecorderRef.current) {
+      const mr = mediaRecorderRef.current;
+      if (mr.state !== 'inactive') {
+        audioBlob = await new Promise<Blob | null>((resolve) => {
+          mr.onstop = () => {
+            const chunks = webChunksRef.current;
+            resolve(chunks.length > 0 ? new Blob(chunks, { type: mr.mimeType || 'audio/webm' }) : null);
+          };
+          try {
+            mr.stop();
+          } catch {
+            resolve(null);
+          }
+        });
+      } else if (webChunksRef.current.length > 0) {
+        audioBlob = new Blob(webChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+      }
     }
 
+    try {
+      streamRef.current?.getTracks().forEach((tr) => tr.stop());
+    } catch {}
+
+    let audioUri: string | null = null;
+    if (Platform.OS !== 'web') {
+      try {
+        if (audioRecorder.isRecording) {
+          await audioRecorder.stop();
+        }
+        audioUri = audioRecorder.uri ?? null;
+      } catch {}
+    }
+
+    return { audioUri, audioBlob };
+  }, [audioRecorder]);
+
+  const handleDone = useCallback(async () => {
+    if (doneTriggeredRef.current || submitting) return;
+    doneTriggeredRef.current = true;
+    setSubmitting(true);
+
+    try {
+      const { audioUri, audioBlob } = await stopAllCapture();
+      const customers = await CustomerStorage.getAll();
+      const activeSentence = transcript.trim();
+
+      const backendParsed = await parseVoiceWithBackend({
+        audioUri,
+        audioBlob,
+        filename: Platform.OS === 'web' ? 'voice.webm' : 'voice.m4a',
+        transcript: activeSentence || undefined,
+        customers,
+        currentDate: getTodayIso(),
+      });
+
+      const finalTranscript =
+        backendParsed?.transcript?.trim() || activeSentence || SAMPLE_SENTENCE;
+
+      router.replace({
+        pathname: '/confirm-entry',
+        params: {
+          transcript: finalTranscript,
+          ...(backendParsed ? { parsedJson: JSON.stringify(backendParsed) } : {}),
+        },
+      } as never);
+    } finally {
+      setSubmitting(false);
+    }
+  }, [submitting, stopAllCapture, transcript, router]);
+
+  // 30-second max timer (FR-14 / US-05)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setSeconds((prev) => {
+        if (prev + 1 >= MAX_RECORD_SECONDS) {
+          clearInterval(timer);
+          void handleDone();
+          return MAX_RECORD_SECONDS;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [handleDone]);
+
+  // Start native or web mic capture on mount
+  useEffect(() => {
     let cancelled = false;
+
+    if (Platform.OS !== 'web') {
+      (async () => {
+        try {
+          const perm = await AudioModule.requestRecordingPermissionsAsync();
+          if (cancelled || !perm.granted) {
+            if (!cancelled) setMicMode('fallback');
+            return;
+          }
+          await setAudioModeAsync({
+            allowsRecording: true,
+            playsInSilentMode: true,
+          });
+          await audioRecorder.prepareToRecordAsync();
+          if (!cancelled) {
+            audioRecorder.record();
+            setMicMode('listening');
+          }
+        } catch {
+          if (!cancelled) setMicMode('fallback');
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        try {
+          if (audioRecorder.isRecording) {
+            void audioRecorder.stop();
+          }
+        } catch {}
+      };
+    }
+
+    if (typeof window === 'undefined') return;
+
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecLike;
       webkitSpeechRecognition?: new () => SpeechRecLike;
@@ -62,6 +206,20 @@ export default function VoiceRecordingScreen() {
             return;
           }
           streamRef.current = stream;
+
+          if (typeof MediaRecorder !== 'undefined') {
+            try {
+              const mr = new MediaRecorder(stream);
+              webChunksRef.current = [];
+              mr.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) {
+                  webChunksRef.current.push(ev.data);
+                }
+              };
+              mr.start(250);
+              mediaRecorderRef.current = mr;
+            } catch {}
+          }
         } catch {
           if (!cancelled) setMicMode('fallback');
           return;
@@ -69,7 +227,7 @@ export default function VoiceRecordingScreen() {
       }
 
       if (!SpeechRec) {
-        if (!cancelled) setMicMode('fallback');
+        if (!cancelled && !mediaRecorderRef.current) setMicMode('fallback');
         return;
       }
 
@@ -103,7 +261,7 @@ export default function VoiceRecordingScreen() {
       }
     };
 
-    startWebMic();
+    void startWebMic();
 
     return () => {
       cancelled = true;
@@ -111,29 +269,24 @@ export default function VoiceRecordingScreen() {
         recognitionRef.current?.stop();
       } catch {}
       try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {}
+      try {
         streamRef.current?.getTracks().forEach((tr) => tr.stop());
       } catch {}
     };
-  }, []);
+  }, [audioRecorder]);
 
   const handleSampleFill = () => {
     setTranscript(SAMPLE_SENTENCE);
     setMicMode('ready');
   };
 
-  const handleDone = () => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {}
-    try {
-      streamRef.current?.getTracks().forEach((tr) => tr.stop());
-    } catch {}
-
-    const activeSentence = transcript.trim() || SAMPLE_SENTENCE;
-    router.push({
-      pathname: '/confirm-entry',
-      params: { transcript: activeSentence },
-    } as never);
+  const handleCancel = async () => {
+    await stopAllCapture();
+    router.back();
   };
 
   const formatTimer = (sec: number) => {
@@ -148,19 +301,22 @@ export default function VoiceRecordingScreen() {
       <View style={styles.topBar}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Cancel and close"
+          accessibilityLabel={t.commonClose}
           style={({ pressed }) => [
             styles.closeBtn,
             pressed && styles.btnPressed,
           ]}
-          onPress={() => router.back()}
+          onPress={handleCancel}
+          disabled={submitting}
         >
           <Ionicons name="close" size={22} color={Colors.text} />
         </Pressable>
 
         <View style={styles.timerPill}>
           <View style={styles.redDot} />
-          <Text style={styles.timerText}>{formatTimer(seconds)}</Text>
+          <Text style={styles.timerText}>
+            {formatTimer(seconds)} / 0:{MAX_RECORD_SECONDS}
+          </Text>
           <Text style={styles.secondsLabel}>{t.secondsLabel}</Text>
         </View>
 
@@ -171,16 +327,20 @@ export default function VoiceRecordingScreen() {
       <View style={styles.content}>
         <View style={styles.headingCol}>
           <Text style={styles.headingMain}>
-            {micMode === 'fallback' ? 'Bol kar likhein' : t.voiceRecordingHeading}
+            {submitting
+              ? t.confirmUnderstanding
+              : micMode === 'fallback'
+              ? t.addCustSpeakTitle
+              : t.voiceRecordingHeading}
           </Text>
           <Text style={styles.headingSub}>
             {micMode === 'fallback'
-              ? 'Mic dastyab nahi — neechay button daba kar sample bhar lein'
+              ? t.voiceMicUnavailableSub
               : t.voiceRecordingSubtitle}
           </Text>
         </View>
 
-        {/* Concentric Voice Waves & 96px Mic */}
+        {/* Concentric Voice Waves & Mic */}
         <View style={styles.micSection}>
           <View style={styles.rippleOuter} />
           <View style={styles.rippleMiddle} />
@@ -188,11 +348,16 @@ export default function VoiceRecordingScreen() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Bol kar likhein"
+            accessibilityLabel={t.addCustSpeakTitle}
             style={({ pressed }) => [styles.activeMicBtn, pressed && styles.btnPressed]}
             onPress={handleSampleFill}
+            disabled={submitting}
           >
-            <Ionicons name="mic" size={44} color={Colors.white} />
+            {submitting ? (
+              <ActivityIndicator size="large" color={Colors.white} />
+            ) : (
+              <Ionicons name="mic" size={44} color={Colors.white} />
+            )}
           </Pressable>
         </View>
 
@@ -221,7 +386,7 @@ export default function VoiceRecordingScreen() {
         <View style={styles.detectedPill}>
           <Ionicons name="pulse" size={16} color={Colors.primary} />
           <Text style={styles.detectedText}>
-            {transcript ? 'Awaaz darj ho gayi' : t.audioDetectedPill}
+            {transcript ? t.voiceRecordedPill : t.audioDetectedPill}
           </Text>
         </View>
 
@@ -229,7 +394,7 @@ export default function VoiceRecordingScreen() {
           <View style={styles.promptHeader}>
             <Ionicons name="bulb-outline" size={18} color={Colors.primary} />
             <Text style={styles.promptTitle}>
-              {transcript ? 'Likha gaya jumla:' : t.examplePromptHeading}
+              {transcript ? t.voiceSpokenSentenceLabel : t.examplePromptHeading}
             </Text>
           </View>
           <View style={styles.quoteCard}>
@@ -244,13 +409,14 @@ export default function VoiceRecordingScreen() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Bol kar likhein"
+            accessibilityLabel={t.addCustSpeakTitle}
             style={({ pressed }) => [styles.sampleFillBtn, pressed && styles.btnPressed]}
             onPress={handleSampleFill}
+            disabled={submitting}
           >
             <Ionicons name="mic-outline" size={18} color={Colors.primary} />
             <Text style={styles.sampleFillText} numberOfLines={1}>
-              Bol kar likhein
+              {t.addCustSpeakTitle}
             </Text>
           </Pressable>
         </View>
@@ -263,13 +429,19 @@ export default function VoiceRecordingScreen() {
           accessibilityLabel={t.doneBtnLabel}
           style={({ pressed }) => [
             styles.doneBtn,
+            submitting && styles.disabledBtn,
             pressed && styles.btnPressed,
           ]}
           onPress={handleDone}
+          disabled={submitting}
         >
-          <Ionicons name="checkmark-circle" size={22} color={Colors.white} />
+          {submitting ? (
+            <ActivityIndicator size="small" color={Colors.white} />
+          ) : (
+            <Ionicons name="checkmark-circle" size={22} color={Colors.white} />
+          )}
           <Text style={styles.doneBtnText} numberOfLines={1}>
-            {t.doneBtnLabel}
+            {submitting ? t.confirmUnderstanding : t.doneBtnLabel}
           </Text>
         </Pressable>
 
@@ -280,7 +452,8 @@ export default function VoiceRecordingScreen() {
             styles.cancelBtn,
             pressed && styles.btnPressed,
           ]}
-          onPress={() => router.back()}
+          onPress={handleCancel}
+          disabled={submitting}
         >
           <Text style={styles.cancelBtnText} numberOfLines={1}>
             {t.cancelBtnLabel}
@@ -314,6 +487,9 @@ const styles = StyleSheet.create({
   btnPressed: {
     opacity: 0.88,
     transform: [{ scale: 0.97 }],
+  },
+  disabledBtn: {
+    opacity: 0.65,
   },
   timerPill: {
     flexDirection: 'row',

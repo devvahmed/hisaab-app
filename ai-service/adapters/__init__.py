@@ -1,0 +1,1 @@
+# AI Service adapters package

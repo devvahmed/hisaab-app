@@ -199,6 +199,142 @@ export interface TranslationDictionary {
   wrongOtpError: string;
   shopSaveError: string;
   otpVerifiedNotice: string;
+
+  // Full App i18n (Customers, Detail, Modals, Confirm, Home empty states)
+  commonBack: string;
+  commonClose: string;
+  commonSave: string;
+  commonCancel: string;
+  commonTryAgain: string;
+  commonAmountReq: string;
+  commonInvalidAmount: string;
+  commonEnterAmount: string;
+  commonInvalidDate: string;
+  commonNameReq: string;
+  commonInvalidPhone: string;
+  commonDuplicatePhone: string;
+  commonNoteOpt: string;
+  commonNotePlaceholder: string;
+
+  homeNoDueToday: string;
+  homeNoOverdue: string;
+  homeInstallmentLabel: (seq: number) => string;
+
+  custListTitle: string;
+  custSearchPlaceholder: string;
+  custNoneFound: string;
+  custNoneYet: string;
+  custModeCash: string;
+  custModeKistein: string;
+  custShowArchived: (count: number) => string;
+  custHideArchived: string;
+
+  addCustTitle: string;
+  addCustSpeakTitle: string;
+  addCustSpeakBtn: string;
+  addCustListeningBtn: string;
+  addCustNameReq: string;
+  addCustNamePlaceholder: string;
+  addCustPhoneReq: string;
+  addCustNextBtn: string;
+  addCustModeQuestion: string;
+  addCustCashSub: string;
+  addCustKisteinSub: string;
+  addCustForWhatOpt: string;
+  addCustForWhatPlaceholder: string;
+  addCustTotalReq: string;
+  addCustAdvanceOpt: string;
+  addCustCountReq: string;
+  addCustFreqQuestion: string;
+  addCustFreqWeekly: string;
+  addCustFreqMonthly: string;
+  addCustFreqCustom: string;
+  addCustCustomDayQuestion: string;
+  addCustFirstDueReq: string;
+  addCustPreviewTitle: string;
+  addCustLastKistLabel: string;
+
+  detailTitle: string;
+  detailWaReminder: string;
+  detailBaqaya: string;
+  detailKisteinMode: string;
+  detailCashMode: string;
+  detailSendReceipt: string;
+  detailScheduleTitle: string;
+  detailEntriesTitle: string;
+  detailNoEntries: string;
+  detailNotFound: string;
+  detailGoBack: string;
+  detailUdhaarBtn: string;
+  detailWasooliBtn: string;
+  detailUdhaarTitle: string;
+  detailWasooliTitle: string;
+  detailExceedsBalance: string;
+  detailStatusPaid: string;
+  detailStatusLate: string;
+  detailStatusToday: string;
+  detailStatusPartly: string;
+  detailStatusUpcoming: string;
+  detailPaidSuffix: string;
+  detailReasonPrefix: string;
+  detailNotePrefix: string;
+  detailArchivedBadge: string;
+  detailPlanSuffix: string;
+  detailTypeUdhaar: string;
+  detailTypeWasooli: string;
+  detailTypeReversal: string;
+  detailTypeAdjustment: string;
+
+  detailEditEntryTitle: string;
+  detailEditTab: string;
+  detailReverseTab: string;
+  detailNewAmountReq: string;
+  detailEditNoteOpt: string;
+  detailEditNotePlaceholder: string;
+  detailReverseHint: string;
+  detailReverseReasonOpt: string;
+  detailReverseReasonPlaceholder: string;
+  detailSaveChanges: string;
+  detailConfirmReverse: string;
+  detailNoChangesErr: string;
+  detailShowHistory: (count: number) => string;
+  detailHideHistory: string;
+  detailEditedTag: string;
+  detailReversedTag: string;
+
+  detailReschedTitle: string;
+  detailReschedQuestion: string;
+  detailReschedNewDateReq: string;
+  detailReschedReasonReq: string;
+  detailReschedReasonPlaceholder: string;
+  detailReschedSubmit: string;
+  detailReschedPreset3d: string;
+  detailReschedPreset7d: string;
+  detailReschedPreset15d: string;
+  detailReschedPreset1m: string;
+
+  detailEditCustTitle: string;
+  detailArchiveHint: string;
+  detailArchiveBtn: string;
+  detailConfirmArchiveBtn: string;
+  detailRestoreCustBtn: string;
+
+  confirmBadgeText: string;
+  confirmUnderstanding: string;
+  confirmEditHint: string;
+  confirmIntentQuestion: string;
+  confirmNeedConfirm: string;
+  confirmCustomerReq: string;
+  confirmSelectCustomer: string;
+  confirmMatchesFound: (count: number) => string;
+  confirmHeardLabel: (name: string) => string;
+  confirmFromVoice: string;
+  confirmNewBalanceAfter: string;
+  confirmSaveBtn: string;
+  confirmSpeakAgainBtn: string;
+  voiceMicUnavailableSub: string;
+  voiceRecordedPill: string;
+  voiceSpokenSentenceLabel: string;
 }
 
 export const translations: Record<Language, TranslationDictionary> = {
@@ -385,11 +521,146 @@ export const translations: Record<Language, TranslationDictionary> = {
     wrongOtpError: 'کوڈ غلط ہے، دوبارہ لکھیں',
     shopSaveError: 'دکان محفوظ نہیں ہو سکی، دوبارہ کوشش کریں',
     otpVerifiedNotice: 'کوڈ کی تصدیق ہو گئی، دکان محفوظ کریں',
+
+    commonBack: 'واپس',
+    commonClose: 'بند کریں',
+    commonSave: 'محفوظ کریں',
+    commonCancel: 'منسوخ کریں',
+    commonTryAgain: 'دوبارہ کوشش کریں',
+    commonAmountReq: 'رقم *',
+    commonInvalidAmount: 'صحیح رقم لکھیں',
+    commonEnterAmount: 'رقم لکھیں',
+    commonInvalidDate: 'صحیح تاریخ لکھیں (YYYY-MM-DD)',
+    commonNameReq: 'گاہک کا نام لکھیں',
+    commonInvalidPhone: 'نمبر ٹھیک نہیں، دوبارہ لکھیں',
+    commonDuplicatePhone: 'یہ نمبر پہلے سے موجود ہے',
+    commonNoteOpt: 'نوٹ (اختیاری)',
+    commonNotePlaceholder: 'مثلاً: گلی ۳، دوست کے ذریعے',
+
+    homeNoDueToday: 'آج کوئی قسط باقی نہیں',
+    homeNoOverdue: 'کوئی لیٹ قسط نہیں',
+    homeInstallmentLabel: (seq) => `قسط ${seq}`,
+
+    custListTitle: 'گاہک',
+    custSearchPlaceholder: 'نام یا نمبر ڈھونڈیں...',
+    custNoneFound: 'کوئی گاہک نہیں ملا',
+    custNoneYet: 'ابھی کوئی گاہک نہیں',
+    custModeCash: 'نقد / ادھار',
+    custModeKistein: 'اقساط',
+    custShowArchived: (count) => `آرکائیو گاہک دیکھیں (${count})`,
+    custHideArchived: 'آرکائیو گاہک چھپائیں',
+
+    addCustTitle: 'نیا گاہک',
+    addCustSpeakTitle: 'بول کر لکھیں',
+    addCustSpeakBtn: 'بولیں',
+    addCustListeningBtn: 'سن رہے ہیں...',
+    addCustNameReq: 'گاہک کا نام *',
+    addCustNamePlaceholder: 'مثلاً: عمران بھائی',
+    addCustPhoneReq: 'موبائل نمبر *',
+    addCustNextBtn: 'آگے',
+    addCustModeQuestion: 'کیسا حساب ہے؟',
+    addCustCashSub: 'سیدھا ادھار اور وصولی',
+    addCustKisteinSub: 'ماہانہ قسطوں والا حساب',
+    addCustForWhatOpt: 'کس چیز کے پیسے (اختیاری)',
+    addCustForWhatPlaceholder: 'مثلاً: سامان ادھار',
+    addCustTotalReq: 'کل رقم *',
+    addCustAdvanceOpt: 'ایڈوانس (اختیاری)',
+    addCustCountReq: 'کتنی قسطیں *',
+    addCustFreqQuestion: 'کتنے وقت بعد قسط دینی ہے؟',
+    addCustFreqWeekly: 'ہر ہفتے',
+    addCustFreqMonthly: 'ہر مہینے',
+    addCustFreqCustom: 'اپنی مرضی',
+    addCustCustomDayQuestion: 'مہینے کی کس تاریخ کو؟',
+    addCustFirstDueReq: 'پہلی قسط کی تاریخ *',
+    addCustPreviewTitle: 'قسطوں کی تفصیل:',
+    addCustLastKistLabel: 'آخری قسط',
+
+    detailTitle: 'گاہک کا حساب',
+    detailWaReminder: 'واٹس ایپ یاد دہانی',
+    detailBaqaya: 'بقایا',
+    detailKisteinMode: 'اقساط حساب',
+    detailCashMode: 'سادہ حساب',
+    detailSendReceipt: 'رسید بھیجیں',
+    detailScheduleTitle: 'قسطوں کا شیڈول',
+    detailEntriesTitle: 'حساب کی فہرست',
+    detailNoEntries: 'ابھی کوئی حساب نہیں',
+    detailNotFound: 'گاہک نہیں ملا',
+    detailGoBack: 'واپس جائیں',
+    detailUdhaarBtn: 'ادھار لکھیں',
+    detailWasooliBtn: 'وصولی لکھیں',
+    detailUdhaarTitle: 'ادھار لکھیں',
+    detailWasooliTitle: 'وصولی لکھیں',
+    detailExceedsBalance: 'رقم بقایا سے زیادہ ہے',
+    detailStatusPaid: 'ادا',
+    detailStatusLate: 'لیٹ',
+    detailStatusToday: 'آج',
+    detailStatusPartly: 'ادھورا',
+    detailStatusUpcoming: 'باقی',
+    detailPaidSuffix: 'ادا',
+    detailReasonPrefix: 'وجہ',
+    detailNotePrefix: 'نوٹ',
+    detailArchivedBadge: 'آرکائیو',
+    detailPlanSuffix: 'پلان',
+    detailTypeUdhaar: 'ادھار',
+    detailTypeWasooli: 'وصولی',
+    detailTypeReversal: 'واپسی (منسوخ)',
+    detailTypeAdjustment: 'تبدیل',
+
+    detailEditEntryTitle: 'اندراج ٹھیک کریں',
+    detailEditTab: 'بدلیں',
+    detailReverseTab: 'ختم کریں',
+    detailNewAmountReq: 'نئی رقم *',
+    detailEditNoteOpt: 'نوٹ / وجہ (اختیاری)',
+    detailEditNotePlaceholder: 'مثلاً: صحیح رقم لکھ دی',
+    detailReverseHint: 'پرانی انٹری ریکارڈ میں محفوظ رہے گی۔ ایک واپسی انٹری بن کر بقایا خود ٹھیک ہو جائے گا۔',
+    detailReverseReasonOpt: 'وجہ (اختیاری)',
+    detailReverseReasonPlaceholder: 'مثلاً: غلط انٹری لکھ دی تھی',
+    detailSaveChanges: 'تبدیلی محفوظ کریں',
+    detailConfirmReverse: 'ہاں، ختم کریں',
+    detailNoChangesErr: 'کوئی تبدیلی نہیں کی گئی',
+    detailShowHistory: (count) => `پرانا ریکارڈ دیکھیں (${count})`,
+    detailHideHistory: 'پرانا ریکارڈ چھپائیں',
+    detailEditedTag: 'بدلا گیا',
+    detailReversedTag: 'ختم کیا',
+
+    detailReschedTitle: 'قسط کی تاریخ بدلیں',
+    detailReschedQuestion: 'کتنا آگے بڑھائیں؟',
+    detailReschedNewDateReq: 'نئی تاریخ (YYYY-MM-DD) *',
+    detailReschedReasonReq: 'وجہ *',
+    detailReschedReasonPlaceholder: 'مثلاً: گاہک نے اگلے ہفتے کا وعدہ کیا',
+    detailReschedSubmit: 'تاریخ بدلیں',
+    detailReschedPreset3d: '+۳ دن',
+    detailReschedPreset7d: '+۷ دن',
+    detailReschedPreset15d: '+۱۵ دن',
+    detailReschedPreset1m: '+۱ مہینہ',
+
+    detailEditCustTitle: 'گاہک کی معلومات',
+    detailArchiveHint: 'گاہک آرکائیو کرنے سے حساب ڈیلیٹ نہیں ہوگا — آپ بعد میں واپس شامل کر سکتے ہیں۔',
+    detailArchiveBtn: 'گاہک آرکائیو کریں',
+    detailConfirmArchiveBtn: 'ہاں، آرکائیو کریں',
+    detailRestoreCustBtn: 'واپس شامل کریں',
+
+    confirmBadgeText: 'تصدیق کریں',
+    confirmUnderstanding: 'سمجھ رہا ہوں...',
+    confirmEditHint: 'محفوظ کرنے سے پہلے کوئی بھی چیز ٹیپ کر کے بدل سکتے ہیں۔',
+    confirmIntentQuestion: 'کیا لکھنا ہے؟ *',
+    confirmNeedConfirm: 'تصدیق کریں',
+    confirmCustomerReq: 'گاہک *',
+    confirmSelectCustomer: 'گاہک چنیں...',
+    confirmMatchesFound: (count) => `${count} گاہک ملے`,
+    confirmHeardLabel: (name) => `سنا گیا: ${name}`,
+    confirmFromVoice: 'آواز سے ملا',
+    confirmNewBalanceAfter: 'نیا بقایا (محفوظ کرنے کے بعد)',
+    confirmSaveBtn: 'محفوظ کریں',
+    confirmSpeakAgainBtn: 'دوبارہ بولیں',
+    voiceMicUnavailableSub: 'مائیک دستیاب نہیں — نیچے بٹن دبا کر سیمپل بھر لیں',
+    voiceRecordedPill: 'آواز درج ہو گئی',
+    voiceSpokenSentenceLabel: 'لکھا گیا جملہ:',
   },
 
   roman: {
-    tabHome: 'Ghar',
-    tabCustomers: 'Grahak',
+    tabHome: 'Home',
+    tabCustomers: 'Customers',
     tabSettings: 'Settings',
 
     homeTitle: 'Home',
@@ -400,24 +671,24 @@ export const translations: Record<Language, TranslationDictionary> = {
     profileTitle: 'Profile',
 
     totalBaqayaTitle: 'Kul Baqaya',
-    totalReceivablesLabel: 'Majmooi Raqam Wasool Talab',
-    customerCountLabel: (count) => `${count} Grahak`,
-    todayDueLabel: 'Aaj Wasooli',
-    lateDueLabel: 'Late Baqaya',
+    totalReceivablesLabel: 'Kul lene wale paise',
+    customerCountLabel: (count) => `${count} Customers`,
+    todayDueLabel: 'Aaj ke paise',
+    lateDueLabel: 'Late paise',
 
-    dueTodaySectionTitle: 'Aaj Wasooli',
+    dueTodaySectionTitle: 'Aaj lene hain',
     receiptsCountLabel: (count) => `${count} Raseedein`,
-    dueStatusSuffix: 'Wajib-ul-Ada',
-    remindBtnLabel: 'Yaad Dehani',
-    remindAlertTitle: 'Yaad Dehani',
-    remindAlertMsg: (name) => `${name} ko WhatsApp yaad dehani bhej di gayi.`,
+    dueStatusSuffix: 'Aaj due hai',
+    remindBtnLabel: 'Yaad dilayein',
+    remindAlertTitle: 'Reminder',
+    remindAlertMsg: (name) => `${name} ko WhatsApp message bhej diya gaya.`,
 
     overdueSectionTitle: 'Late Hain',
-    overdueCountLabel: (count) => `${count} Late Accounts`,
+    overdueCountLabel: (count) => `${count} Late`,
     daysLateLabel: (count) => `${count} Din Late`,
-    callBtnLabel: 'Taqaaza',
-    callAlertTitle: 'Taqaaza Schedule',
-    callAlertMsg: (name) => `${name} ko phone call ke liye schedule kiya gaya.`,
+    callBtnLabel: 'Call karein',
+    callAlertTitle: 'Call',
+    callAlertMsg: (name) => `${name} ko call karne ke liye set kar diya.`,
 
     catGrocery: 'Parchoon Khaata',
     catOilPulses: 'Tail aur Daalein',
@@ -425,124 +696,124 @@ export const translations: Record<Language, TranslationDictionary> = {
     catFabric: 'Kapra Baqaya',
     catBikeRepair: 'Bike Marammat',
 
-    voiceTipPrefix: 'Misaal ke tor par bolein: ',
+    voiceTipPrefix: 'Jaise bolein: ',
     voiceTipExample: '"Tariq bhai 1500 rupay udhaar"',
-    voiceTipSuffix: ' aur khaata khud darj ho jaye ga.',
+    voiceTipSuffix: ' aur khaata khud likha jayega.',
 
     micButtonLabel: 'Bol Kar Likhein',
-    micButtonSub: 'Awaaz se khaata khud darj karein',
+    micButtonSub: 'Awaaz se entry khud likhein',
 
-    listeningTitle: 'Sun rahe hain...',
-    detectedTitle: 'Shanakht shuda indiraaj:',
-    detectedSample: '"Tariq bhai ko pandrah sau rupay udhaar saaman diya"',
-    customerLabel: 'Grahak:',
+    listeningTitle: 'Sun raha hoon...',
+    detectedTitle: 'Yeh samajh aaya:',
+    detectedSample: '"Tariq bhai ko 1500 rupay ka udhaar diya"',
+    customerLabel: 'Customer:',
     creditLabel: 'Udhaar:',
-    confirmEntryBtn: 'Indiraaj Mehfooz Karein',
-    entrySavedTitle: 'Indiraaj Mehfooz',
-    entrySavedMsg: 'Tariq bhai ko Rs 1,500 ka naya udhaar khaate mein darj kar liya gaya hai.',
+    confirmEntryBtn: 'Save Karein',
+    entrySavedTitle: 'Save Ho Gaya',
+    entrySavedMsg: 'Tariq bhai ka Rs 1,500 ka udhaar save ho gaya hai.',
 
-    // New Screens Roman
-    customersSearchPlaceholder: 'Grahak ka naam ya phone search karein...',
-    filterAll: 'Tamam',
-    filterDueToday: 'Aaj Wasooli',
-    filterOverdue: 'Late Baqaya',
-    filterSettled: 'Ada Shuda',
-    newCustomerBtn: 'Naya Grahak',
-    addCustomerModalTitle: 'Naya Grahak Darj Karein',
-    addCustomerSubtitle: 'Grahak ka naam aur number likhein ya bol kar add karein',
-    speakToAddCustomerBtn: 'Bol Kar Grahak Banayein (Voice)',
-    customerNameLabel: 'Grahak Ka Naam',
-    customerPhoneLabel: 'Mobile / WhatsApp Number',
-    customerCategoryLabel: 'Khaata Type (e.g. Parchoon, Kisht)',
-    initialBalanceLabel: 'Shuru Ka Baqaya / Udhaar (Optional)',
-    saveCustomerBtn: 'Grahak Mehfooz Karein',
-    cancelBtn: 'Mansookh Karein',
-    customerAddedSuccess: 'Naya grahak kamyabi se khaate mein add ho gaya!',
-    quickFillVoiceSampleBtn: 'Voice Sample Se Auto-Fill Karein',
+    // New Screens Roman (Casual everyday language)
+    customersSearchPlaceholder: 'Naam ya number search karein...',
+    filterAll: 'Sab',
+    filterDueToday: 'Aaj wale',
+    filterOverdue: 'Late wale',
+    filterSettled: 'Clear',
+    newCustomerBtn: 'Naya Customer',
+    addCustomerModalTitle: 'Naya Customer Add Karein',
+    addCustomerSubtitle: 'Naam aur number likhein ya bol kar add karein',
+    speakToAddCustomerBtn: 'Bol Kar Add Karein',
+    customerNameLabel: 'Customer ka naam',
+    customerPhoneLabel: 'Mobile / WhatsApp number',
+    customerCategoryLabel: 'Khaata type (e.g. Parchoon, Kist)',
+    initialBalanceLabel: 'Pehle ka baqaya (Optional)',
+    saveCustomerBtn: 'Customer Save Karein',
+    cancelBtn: 'Cancel',
+    customerAddedSuccess: 'Naya customer add ho gaya!',
+    quickFillVoiceSampleBtn: 'Sample Se Bharein',
 
-    customerDetailTitle: 'Grahak Ki Tafseel',
-    phonePlanSubtitle: 'Mobile Phone Kisht Plan (5m)',
-    whatsappReminderBtn: 'WhatsApp Yaad Dehani Bhejein',
+    customerDetailTitle: 'Customer ka Hisab',
+    phonePlanSubtitle: 'Mobile Phone Kist Plan (5m)',
+    whatsappReminderBtn: 'WhatsApp Reminder Bhejein',
     activeKhaataBadge: 'Active Khaata',
-    totalDealLabel: 'Kul Sauda',
-    advanceReceivedLabel: 'Advance Wasool',
-    paidInstallmentsLabel: 'Ada Shuda Kistein',
-    installmentsScheduleTitle: 'Kiston Ka Schedule',
+    totalDealLabel: 'Kul Raqam',
+    advanceReceivedLabel: 'Advance Mila',
+    paidInstallmentsLabel: 'Jama Kistein',
+    installmentsScheduleTitle: 'Kiston ka Schedule',
     planDurationBadge: '5 Months Plan',
     legendPaid: 'Paid',
     legendDue: 'Due',
     legendOverdue: 'Late',
-    legendUpcoming: 'Aainda',
-    advancePaidTitle: 'Advance Paid',
-    installmentNodeTitle: (num) => `Kisht ${num}`,
-    finalInstallmentTitle: 'Aakhri Kisht',
-    statusPaid: 'Ada Shuda',
-    statusDue: 'Wajib-ul-Ada',
-    statusUpcoming: 'Aainda',
-    statusFinal: 'Final Kisht',
-    recordPaymentCTA: 'Raqam Wasool Hui (Payment Mili)',
-    voiceUpdateCTA: 'Awaaz Se Update Karein',
+    legendUpcoming: 'Aage wali',
+    advancePaidTitle: 'Advance Mila',
+    installmentNodeTitle: (num) => `Kist ${num}`,
+    finalInstallmentTitle: 'Aakhri Kist',
+    statusPaid: 'Paid',
+    statusDue: 'Aaj Due',
+    statusUpcoming: 'Aage wali',
+    statusFinal: 'Final Kist',
+    recordPaymentCTA: 'Payment Mili',
+    voiceUpdateCTA: 'Bol Kar Update Karein',
 
     voiceRecordingHeading: 'Boliye, main sun raha hoon...',
-    voiceRecordingSubtitle: 'Bol kar khaata darj karein',
-    audioDetectedPill: 'Awaaz mosool ho rahi hai',
-    examplePromptHeading: 'Misaal ke tor par bolein:',
+    voiceRecordingSubtitle: 'Bol kar entry likhein',
+    audioDetectedPill: 'Awaaz aa rahi hai',
+    examplePromptHeading: 'Jaise aise bolein:',
     examplePromptText: '“Ali ko 20 hazar ka phone diya, 5 hazar advance, baqi 5 kiston mein”',
-    smartEntryDescription: 'Grahak ka naam, raqam aur kistein khud darj ho jayeingi',
-    doneBtnLabel: 'Recording Mukammal Karein',
-    cancelBtnLabel: 'Mansookh Karein',
+    smartEntryDescription: 'Naam, paise aur kistein khud set ho jayengi',
+    doneBtnLabel: 'Ho Gaya',
+    cancelBtnLabel: 'Cancel',
     secondsLabel: 'Sec',
 
-    step2Badge: 'Marhala 2: Tasdeeq',
-    confirmEntryHeading: 'Kya ye theek hai?',
-    checkBreakdownSubtitle: 'Awaaz se tayar kardah tafseelat jaanchein',
-    voiceBreakdownCardTitle: 'Smart Khaata Summary',
+    step2Badge: 'Step 2: Check Karein',
+    confirmEntryHeading: 'Kya yeh theek hai?',
+    checkBreakdownSubtitle: 'Save karne se pehle check kar lein',
+    voiceBreakdownCardTitle: 'Entry ki Details',
     itemLabel: 'Cheez / Saaman',
-    totalAmountLabel: 'Kul Maliyat',
-    advancePaidRowLabel: 'Advance Wasooli',
-    cashReceivedPill: 'Naqd Wasool',
-    installmentsPlanRowLabel: 'Baqaya Kistein',
-    monthlyInstallmentSuffix: '/ Maahana Kisht',
+    totalAmountLabel: 'Kul Paise',
+    advancePaidRowLabel: 'Advance Mila',
+    cashReceivedPill: 'Cash Mila',
+    installmentsPlanRowLabel: 'Baqi Kistein',
+    monthlyInstallmentSuffix: '/ Mahina',
     remainingBalanceLabel: 'Kul Baqaya',
-    pleaseConfirmBadge: 'Barahe karam check karein',
-    firstDueDateLabel: 'Pehli Kisht Ki Tareekh',
+    pleaseConfirmBadge: 'Check kar lein',
+    firstDueDateLabel: 'Pehli Kist ki Date',
     firstDueDateValue: '1 Dec (Agla Mahina)',
     nextMonthBadge: 'Agla Mahina',
-    updatedLedgerPreview: 'Naya Khaata Balance',
+    updatedLedgerPreview: 'Naya Balance',
     newBalanceLabel: 'Naya Kul Udhaar:',
-    confirmActionBtn: 'Tasdeeq Karein aur Likhein',
+    confirmActionBtn: 'Confirm & Save',
     recordAgainBtn: 'Dobara Bolein',
-    encryptedBackUpStamp: '100% Encrypted & Backed up Cloud Khaata',
-    entryConfirmedSuccess: 'Khaata kamyabi se darj ho gaya!',
+    encryptedBackUpStamp: '100% Safe & Cloud Backup',
+    entryConfirmedSuccess: 'Entry save ho gayi!',
 
     paymentMiliHeading: 'Payment Mili',
-    paymentModeCash: 'Cash / Naqd',
+    paymentModeCash: 'Cash',
     paymentModeDigital: 'EasyPaisa / JazzCash',
-    amountReceivedLabel: 'Wasool Shuda Raqam',
-    projectedBalanceNote: (amount) => `Baqaya reh jayega: ${amount}`,
-    oneTapQuickAmountsLabel: 'Jaldi Chuniye (1-Tap)',
-    fullInstallmentChip: 'Poori Kisht',
+    amountReceivedLabel: 'Kitne paise mile',
+    projectedBalanceNote: (amount) => `Baqi reh jayega: ${amount}`,
+    oneTapQuickAmountsLabel: 'Jaldi Chunein',
+    fullInstallmentChip: 'Poori Kist',
     fullBalanceChip: 'Poora Baqaya',
-    halfInstallmentChip: 'Aadhi Raqam',
-    sendReceiptToggle: 'Grahak ko WhatsApp ya SMS raseed bhejein',
-    savePaymentBtn: 'Wasooli Mehfooz Karein',
-    voiceHintRecord: 'Bolein: "Ali Raza se 3 hazar wasool hue"',
-    paymentSavedSuccess: 'Payment kamyabi se save ho gayi!',
+    halfInstallmentChip: 'Aadhe Paise',
+    sendReceiptToggle: 'Customer ko WhatsApp raseed bhejein',
+    savePaymentBtn: 'Payment Save Karein',
+    voiceHintRecord: 'Bolein: "Ali Raza se 3 hazar mile"',
+    paymentSavedSuccess: 'Payment save ho gayi!',
 
     settingsHeader: 'Settings & Profile',
-    accountDetails: 'Dukaan Ki Tafseelat',
+    accountDetails: 'Dukaan ki Details',
     storePhone: '+92 300 1234567',
     storeAddress: 'Shop #14, Main Market, Lahore',
-    languageSectionTitle: 'App Ki Zuban Chuniye',
-    notificationsToggleTitle: 'Automatic WhatsApp Reminders',
-    voiceFeedbackToggle: 'Voice Feedback & Beep',
+    languageSectionTitle: 'App ki Language Chunein',
+    notificationsToggleTitle: 'Auto WhatsApp Reminders',
+    voiceFeedbackToggle: 'Voice Sound & Beep',
     backupSectionTitle: 'Data Backup & Export',
-    backupNowBtn: 'Google Drive Par Backup Lein',
+    backupNowBtn: 'Google Drive Backup Lein',
     appVersionLabel: 'Sbortix Khaata Version 1.0.0',
     accountSectionTitle: 'Account',
-    logoutBtn: 'Logout Karein',
+    logoutBtn: 'Logout',
 
-    // Unified Auth + Shop Setup (Roman Urdu)
+    // Unified Auth + Shop Setup (Casual Roman Urdu)
     loginNewTitle: 'Naya Khaata Shuru Karein',
     loginNewSubtitle: 'Apni dukaan aur naam likh kar shuru karein',
     loginExistingTitle: 'Login Karein',
@@ -550,14 +821,14 @@ export const translations: Record<Language, TranslationDictionary> = {
     phoneInputLabel: 'Mobile number',
     phoneInputPlaceholder: '300 1234567',
     shopNameLabel: 'Dukaan / Business ka naam',
-    shopNamePlaceholder: 'Maslan: Bismillah Mobile Store',
+    shopNamePlaceholder: 'Jaise: Bismillah Mobile Store',
     ownerNameLabel: 'Aapka naam',
-    ownerNamePlaceholder: 'Maslan: Rashid Ahmed',
+    ownerNamePlaceholder: 'Jaise: Rashid Ahmed',
     cityLabel: 'Shehar',
     cityPlaceholder: 'Karachi',
     sendCodeBtn: 'Code bhejein',
     startBtn: 'Shuru karein',
-    retrySaveBtn: 'Dobara koshish karein',
+    retrySaveBtn: 'Dobara try karein',
     existingAccountLink: 'Pehle se account hai? Login',
     createAccountLink: 'Naya account banayein',
     enterOtpPrompt: '4-digit code likhein',
@@ -566,10 +837,145 @@ export const translations: Record<Language, TranslationDictionary> = {
     changeNumberBtn: 'Number badlein',
     invalidPhoneError: 'Sahih mobile number likhein',
     shopNameRequiredError: 'Dukaan ka naam likhein',
-    ownerNameRequiredError: 'Aapka naam likhein',
+    ownerNameRequiredError: 'Apna naam likhein',
     wrongOtpError: 'Code galat hai, dobara likhein',
-    shopSaveError: 'Dukaan save nahi hui, dobara koshish karein',
-    otpVerifiedNotice: 'Code tasdeeq ho gaya hai, dobara save karein',
+    shopSaveError: 'Dukaan save nahi hui, dobara try karein',
+    otpVerifiedNotice: 'Code verify ho gaya, ab save karein',
+
+    commonBack: 'Wapas',
+    commonClose: 'Band karein',
+    commonSave: 'Save karein',
+    commonCancel: 'Cancel',
+    commonTryAgain: 'Dobara try karein',
+    commonAmountReq: 'Paise *',
+    commonInvalidAmount: 'Sahih paise likhein',
+    commonEnterAmount: 'Paise likhein',
+    commonInvalidDate: 'Sahih date likhein (YYYY-MM-DD)',
+    commonNameReq: 'Customer ka naam likhein',
+    commonInvalidPhone: 'Number theek nahi, dobara likhein',
+    commonDuplicatePhone: 'Yeh number pehle se save hai',
+    commonNoteOpt: 'Note (optional)',
+    commonNotePlaceholder: 'Jaise: gali 3, dost ke zariye',
+
+    homeNoDueToday: 'Aaj koi kist nahi leni',
+    homeNoOverdue: 'Koi late kist nahi',
+    homeInstallmentLabel: (seq) => `Kist ${seq}`,
+
+    custListTitle: 'Customers',
+    custSearchPlaceholder: 'Naam ya number search karein...',
+    custNoneFound: 'Koi customer nahi mila',
+    custNoneYet: 'Abhi koi customer nahi',
+    custModeCash: 'Cash',
+    custModeKistein: 'Kistein',
+    custShowArchived: (count) => `Archive customers dekhein (${count})`,
+    custHideArchived: 'Archive customers chhupayein',
+
+    addCustTitle: 'Naya Customer',
+    addCustSpeakTitle: 'Bol kar likhein',
+    addCustSpeakBtn: 'Bolein',
+    addCustListeningBtn: 'Sun raha hoon...',
+    addCustNameReq: 'Customer ka naam *',
+    addCustNamePlaceholder: 'Jaise: Imran Bhai',
+    addCustPhoneReq: 'Mobile number *',
+    addCustNextBtn: 'Aage',
+    addCustModeQuestion: 'Kaisa hisab hai?',
+    addCustCashSub: 'Seedha udhaar aur payment',
+    addCustKisteinSub: 'Kiston wala hisab',
+    addCustForWhatOpt: 'Kis cheez ke paise (optional)',
+    addCustForWhatPlaceholder: 'Jaise: saman udhaar',
+    addCustTotalReq: 'Kul paise *',
+    addCustAdvanceOpt: 'Advance (optional)',
+    addCustCountReq: 'Kitni kistein *',
+    addCustFreqQuestion: 'Kist kab kab leni hai?',
+    addCustFreqWeekly: 'Har hafte',
+    addCustFreqMonthly: 'Har mahine',
+    addCustFreqCustom: 'Apni marzi ki date',
+    addCustCustomDayQuestion: 'Mahine ki kis date ko?',
+    addCustFirstDueReq: 'Pehli kist ki date *',
+    addCustPreviewTitle: 'Kiston ka hisab:',
+    addCustLastKistLabel: 'Aakhri kist',
+
+    detailTitle: 'Customer ka Hisab',
+    detailWaReminder: 'WhatsApp Reminder',
+    detailBaqaya: 'Baqaya',
+    detailKisteinMode: 'Kistein hisab',
+    detailCashMode: 'Cash hisab',
+    detailSendReceipt: 'Raseed bhejein',
+    detailScheduleTitle: 'Kiston ka Schedule',
+    detailEntriesTitle: 'Hisab ki List',
+    detailNoEntries: 'Abhi koi hisab nahi',
+    detailNotFound: 'Customer nahi mila',
+    detailGoBack: 'Wapas jayein',
+    detailUdhaarBtn: 'Udhaar likhein',
+    detailWasooliBtn: 'Payment mili',
+    detailUdhaarTitle: 'Udhaar likhein',
+    detailWasooliTitle: 'Payment mili',
+    detailExceedsBalance: 'Paise baqaya se zyada hain',
+    detailStatusPaid: 'Paid',
+    detailStatusLate: 'Late',
+    detailStatusToday: 'Aaj',
+    detailStatusPartly: 'Aadha mila',
+    detailStatusUpcoming: 'Baqi',
+    detailPaidSuffix: 'mila',
+    detailReasonPrefix: 'Wajah',
+    detailNotePrefix: 'Note',
+    detailArchivedBadge: 'Archive',
+    detailPlanSuffix: 'Plan',
+    detailTypeUdhaar: 'Udhaar',
+    detailTypeWasooli: 'Payment',
+    detailTypeReversal: 'Wapas',
+    detailTypeAdjustment: 'Change',
+
+    detailEditEntryTitle: 'Entry theek karein',
+    detailEditTab: 'Edit karein',
+    detailReverseTab: 'Hata dein',
+    detailNewAmountReq: 'Naye paise *',
+    detailEditNoteOpt: 'Note / Wajah (optional)',
+    detailEditNotePlaceholder: 'Jaise: sahih paise likh diye',
+    detailReverseHint: 'Purani entry record mein safe rahegi. Yeh hat kar baqaya khud theek ho jayega.',
+    detailReverseReasonOpt: 'Wajah (optional)',
+    detailReverseReasonPlaceholder: 'Jaise: ghalati se likh diya tha',
+    detailSaveChanges: 'Save karein',
+    detailConfirmReverse: 'Haan, hata dein',
+    detailNoChangesErr: 'Koi change nahi kiya',
+    detailShowHistory: (count) => `Purana record dekhein (${count})`,
+    detailHideHistory: 'Purana record chhupayein',
+    detailEditedTag: 'Edit hua',
+    detailReversedTag: 'Hataya gaya',
+
+    detailReschedTitle: 'Kist ki Date Badlein',
+    detailReschedQuestion: 'Kitna aage barhayein?',
+    detailReschedNewDateReq: 'Nayi date (YYYY-MM-DD) *',
+    detailReschedReasonReq: 'Wajah *',
+    detailReschedReasonPlaceholder: 'Jaise: customer ne agle hafte ka kaha',
+    detailReschedSubmit: 'Date badlein',
+    detailReschedPreset3d: '+3 din',
+    detailReschedPreset7d: '+7 din',
+    detailReschedPreset15d: '+15 din',
+    detailReschedPreset1m: '+1 mahina',
+
+    detailEditCustTitle: 'Customer Details',
+    detailArchiveHint: 'Archive karne se hisab delete nahi hoga — baad mein wapas add kar sakte hain.',
+    detailArchiveBtn: 'Customer archive karein',
+    detailConfirmArchiveBtn: 'Haan, archive karein',
+    detailRestoreCustBtn: 'Wapas active karein',
+
+    confirmBadgeText: 'Check karein',
+    confirmUnderstanding: 'Samajh raha hoon...',
+    confirmEditHint: 'Save karne se pehle kuch bhi tap karke change kar sakte hain.',
+    confirmIntentQuestion: 'Kya likhna hai? *',
+    confirmNeedConfirm: 'Check karein',
+    confirmCustomerReq: 'Customer *',
+    confirmSelectCustomer: 'Customer chunein...',
+    confirmMatchesFound: (count) => `${count} customers mile`,
+    confirmHeardLabel: (name) => `Suna: ${name}`,
+    confirmFromVoice: 'Awaaz se mila',
+    confirmNewBalanceAfter: 'Naya balance (save ke baad)',
+    confirmSaveBtn: 'Save karein',
+    confirmSpeakAgainBtn: 'Dobara bolein',
+    voiceMicUnavailableSub: 'Mic nahi chal raha — neechay button daba kar sample bhar lein',
+    voiceRecordedPill: 'Awaaz record ho gayi',
+    voiceSpokenSentenceLabel: 'Aapne yeh bola:',
   },
 
   en: {
@@ -755,5 +1161,140 @@ export const translations: Record<Language, TranslationDictionary> = {
     wrongOtpError: 'Wrong code, please try again',
     shopSaveError: 'Could not save shop, please try again',
     otpVerifiedNotice: 'Code verified, tap below to save your shop',
+
+    commonBack: 'Back',
+    commonClose: 'Close',
+    commonSave: 'Save',
+    commonCancel: 'Cancel',
+    commonTryAgain: 'Please try again',
+    commonAmountReq: 'Amount *',
+    commonInvalidAmount: 'Enter a valid amount',
+    commonEnterAmount: 'Enter amount',
+    commonInvalidDate: 'Enter a valid date (YYYY-MM-DD)',
+    commonNameReq: 'Enter customer name',
+    commonInvalidPhone: 'Invalid number, please re-enter',
+    commonDuplicatePhone: 'This number already exists',
+    commonNoteOpt: 'Note (optional)',
+    commonNotePlaceholder: 'e.g. Street 3, referred by friend',
+
+    homeNoDueToday: 'No installment due today',
+    homeNoOverdue: 'No overdue installments',
+    homeInstallmentLabel: (seq) => `Installment ${seq}`,
+
+    custListTitle: 'Customers',
+    custSearchPlaceholder: 'Search name or number...',
+    custNoneFound: 'No customer found',
+    custNoneYet: 'No customers yet',
+    custModeCash: 'Cash',
+    custModeKistein: 'Installments',
+    custShowArchived: (count) => `View archived (${count})`,
+    custHideArchived: 'Hide archived',
+
+    addCustTitle: 'New Customer',
+    addCustSpeakTitle: 'Speak to fill',
+    addCustSpeakBtn: 'Speak',
+    addCustListeningBtn: 'Listening...',
+    addCustNameReq: 'Customer name *',
+    addCustNamePlaceholder: 'e.g. Imran Bhai',
+    addCustPhoneReq: 'Mobile number *',
+    addCustNextBtn: 'Next',
+    addCustModeQuestion: 'What type of account?',
+    addCustCashSub: 'Simple credit and payments',
+    addCustKisteinSub: 'Scheduled installment plan',
+    addCustForWhatOpt: 'Item / Note (optional)',
+    addCustForWhatPlaceholder: 'e.g. Credit goods',
+    addCustTotalReq: 'Total amount *',
+    addCustAdvanceOpt: 'Advance (optional)',
+    addCustCountReq: 'Number of installments *',
+    addCustFreqQuestion: 'How often are installments due?',
+    addCustFreqWeekly: 'Weekly',
+    addCustFreqMonthly: 'Monthly',
+    addCustFreqCustom: 'Custom day',
+    addCustCustomDayQuestion: 'Which day of the month?',
+    addCustFirstDueReq: 'First due date *',
+    addCustPreviewTitle: 'Schedule preview:',
+    addCustLastKistLabel: 'Last installment',
+
+    detailTitle: 'Customer Account',
+    detailWaReminder: 'WhatsApp Reminder',
+    detailBaqaya: 'Balance',
+    detailKisteinMode: 'Installment account',
+    detailCashMode: 'Cash account',
+    detailSendReceipt: 'Send Receipt',
+    detailScheduleTitle: 'Installment Schedule',
+    detailEntriesTitle: 'Ledger Entries',
+    detailNoEntries: 'No entries yet',
+    detailNotFound: 'Customer not found',
+    detailGoBack: 'Go back',
+    detailUdhaarBtn: 'Add Credit',
+    detailWasooliBtn: 'Add Payment',
+    detailUdhaarTitle: 'Record Credit',
+    detailWasooliTitle: 'Record Payment',
+    detailExceedsBalance: 'Amount exceeds remaining balance',
+    detailStatusPaid: 'Paid',
+    detailStatusLate: 'Late',
+    detailStatusToday: 'Today',
+    detailStatusPartly: 'Partly paid',
+    detailStatusUpcoming: 'Upcoming',
+    detailPaidSuffix: 'paid',
+    detailReasonPrefix: 'Reason',
+    detailNotePrefix: 'Note',
+    detailArchivedBadge: 'Archived',
+    detailPlanSuffix: 'Plan',
+    detailTypeUdhaar: 'Credit',
+    detailTypeWasooli: 'Payment',
+    detailTypeReversal: 'Reversal',
+    detailTypeAdjustment: 'Adjustment',
+
+    detailEditEntryTitle: 'Edit Entry',
+    detailEditTab: 'Edit',
+    detailReverseTab: 'Reverse',
+    detailNewAmountReq: 'New amount *',
+    detailEditNoteOpt: 'Note / Reason (optional)',
+    detailEditNotePlaceholder: 'e.g. corrected amount',
+    detailReverseHint: 'The original entry stays safely in history. A reversal entry will restore the balance.',
+    detailReverseReasonOpt: 'Reason (optional)',
+    detailReverseReasonPlaceholder: 'e.g. entered by mistake',
+    detailSaveChanges: 'Save changes',
+    detailConfirmReverse: 'Yes, reverse entry',
+    detailNoChangesErr: 'No changes made',
+    detailShowHistory: (count) => `View history (${count})`,
+    detailHideHistory: 'Hide history',
+    detailEditedTag: 'Edited',
+    detailReversedTag: 'Reversed',
+
+    detailReschedTitle: 'Reschedule Installment',
+    detailReschedQuestion: 'Move due date forward by:',
+    detailReschedNewDateReq: 'New date (YYYY-MM-DD) *',
+    detailReschedReasonReq: 'Reason *',
+    detailReschedReasonPlaceholder: 'e.g. customer promised next week',
+    detailReschedSubmit: 'Update date',
+    detailReschedPreset3d: '+3 days',
+    detailReschedPreset7d: '+7 days',
+    detailReschedPreset15d: '+15 days',
+    detailReschedPreset1m: '+1 month',
+
+    detailEditCustTitle: 'Customer Details',
+    detailArchiveHint: 'Archiving keeps all ledger history intact — you can restore this customer anytime.',
+    detailArchiveBtn: 'Archive customer',
+    detailConfirmArchiveBtn: 'Yes, archive',
+    detailRestoreCustBtn: 'Restore customer',
+
+    confirmBadgeText: 'Confirm',
+    confirmUnderstanding: 'Understanding...',
+    confirmEditHint: 'Tap any field below to edit before saving.',
+    confirmIntentQuestion: 'Entry type *',
+    confirmNeedConfirm: 'Needs check',
+    confirmCustomerReq: 'Customer *',
+    confirmSelectCustomer: 'Select customer...',
+    confirmMatchesFound: (count) => `${count} matches`,
+    confirmHeardLabel: (name) => `Heard: ${name}`,
+    confirmFromVoice: 'Voice match',
+    confirmNewBalanceAfter: 'New balance (after save)',
+    confirmSaveBtn: 'Confirm & Save',
+    confirmSpeakAgainBtn: 'Speak again',
+    voiceMicUnavailableSub: 'Mic unavailable — tap below to fill sample',
+    voiceRecordedPill: 'Voice recorded',
+    voiceSpokenSentenceLabel: 'Spoken sentence:',
   },
 };

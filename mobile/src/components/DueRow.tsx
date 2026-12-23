@@ -31,16 +31,18 @@ export function DueRow({ data, onPress, onActionPress }: DueRowProps) {
   const categoryText = data.subtitle ?? (data.categoryKey ? data.categoryKey(t) : '');
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      style={({ pressed }) => [
+    <View
+      style={[
         styles.container,
         isOverdue ? styles.containerOverdue : styles.containerNormal,
-        pressed && styles.pressed,
       ]}
-      onPress={onPress}
     >
-      <View style={styles.leftCol}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={customerName}
+        style={({ pressed }) => [styles.leftCol, pressed && styles.pressed]}
+        onPress={onPress}
+      >
         {/* Localized Avatar */}
         <View
           style={[
@@ -88,7 +90,7 @@ export function DueRow({ data, onPress, onActionPress }: DueRowProps) {
               : `${data.amount} ${t.dueStatusSuffix}`}
           </Text>
         </View>
-      </View>
+      </Pressable>
 
       {/* Action Button */}
       <Pressable
@@ -118,7 +120,7 @@ export function DueRow({ data, onPress, onActionPress }: DueRowProps) {
           {isOverdue ? t.callBtnLabel : t.remindBtnLabel}
         </Text>
       </Pressable>
-    </Pressable>
+    </View>
   );
 }
 

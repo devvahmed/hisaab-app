@@ -74,7 +74,7 @@ export default function HomeScreen() {
         dueItem: {
           id: cust.id,
           name: { ur: cust.name, roman: cust.name, en: cust.name },
-          subtitle: `Kist ${item.installment.seq}`,
+          subtitle: t.homeInstallmentLabel(item.installment.seq),
           amount: paisaToRupees(item.remainingPaisa),
           avatarLetter: { ur: initial, roman: initial, en: initial },
           type,
@@ -172,7 +172,7 @@ export default function HomeScreen() {
 
           <View style={styles.rowsList}>
             {dueTodayRows.length === 0 ? (
-              <Text style={styles.emptySectionText}>Aaj koi kist baqi nahi</Text>
+              <Text style={styles.emptySectionText}>{t.homeNoDueToday}</Text>
             ) : (
               dueTodayRows.map((row) => (
                 <DueRow
@@ -209,7 +209,7 @@ export default function HomeScreen() {
 
           <View style={styles.rowsList}>
             {overdueRows.length === 0 ? (
-              <Text style={styles.emptySectionText}>Koi late kist nahi</Text>
+              <Text style={styles.emptySectionText}>{t.homeNoOverdue}</Text>
             ) : (
               overdueRows.map((row) => (
                 <DueRow
