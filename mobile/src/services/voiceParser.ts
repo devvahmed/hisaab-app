@@ -8,7 +8,7 @@
  */
 import { ApiConfig } from '@/constants/config';
 import type { PlanFrequency } from '@/ledger-engine';
-import { AuthStorage } from './authStorage';
+import { apiRequest } from './apiClient';
 import type { Customer } from './customerStorage';
 
 export type VoiceIntent = 'credit_sale' | 'payment_received' | 'installment_plan' | 'unknown';
@@ -308,24 +308,8 @@ export async function parseVoiceWithBackend(params: {
   form.append('current_date', params.currentDate);
   form.append('language_hint', 'ur');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ApiConfig.VOICE_TIMEOUT_MS);
-
   try {
-    const session = await AuthStorage.getSession();
-    const headers: Record<string, string> = {};
-    if (session?.accessToken) {
-      headers.Authorization = `Bearer ${session.accessToken}`;
-    }
-    const resp = await fetch(`${ApiConfig.BASE_URL}/api/v1/voice/parse`, {
-      method: 'POST',
-      headers,
-      body: form,
-      signal: controller.signal,
-    });
-    if (!resp.ok) return null;
-
-    const json = (await resp.json()) as {
+    const json = await apiRequest<{
       parsed?: {
         intent?: VoiceIntent;
         customer_name?: ParsedField<string>;
@@ -339,7 +323,11 @@ export async function parseVoiceWithBackend(params: {
         language?: 'roman_urdu' | 'urdu' | 'english';
         matched_customer_ids?: string[];
       };
-    };
+    }>('/api/v1/voice/parse', {
+      method: 'POST',
+      body: form,
+      timeoutMs: ApiConfig.VOICE_TIMEOUT_MS,
+    });
 
     const p = json.parsed;
     if (!p) return null;
@@ -357,9 +345,8 @@ export async function parseVoiceWithBackend(params: {
       language: p.language ?? 'roman_urdu',
       matchedCustomerIds: p.matched_customer_ids ?? [],
     };
-  } catch {
+  } catch (err) {
+    console.warn('[voiceParser] Backend parse failed, falling back to local parser:', err);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }

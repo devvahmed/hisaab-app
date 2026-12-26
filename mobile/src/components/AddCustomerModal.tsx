@@ -20,6 +20,7 @@ import {
   Platform,
   ScrollView,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Layout } from '@/constants/theme';
@@ -37,6 +38,7 @@ import {
   getTodayIso,
 } from '@/services/ledgerEntryStorage';
 import { parseVoiceWithBackend } from '@/services/voiceParser';
+import type { ParsedEntry } from '@/services/voiceParser';
 import {
   addMonthsClamped,
   createCreditSale,
@@ -66,6 +68,8 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
   const [nameError, setNameError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [isVoiceListening, setIsVoiceListening] = useState(false);
+  const [voiceSummary, setVoiceSummary] = useState<string | null>(null);
+  const [detectedMode, setDetectedMode] = useState<'cash' | 'kistein' | null>(null);
 
   // Step 3a (Cash)
   const [cashAmount, setCashAmount] = useState('');
@@ -113,6 +117,8 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
   const reset = () => {
     stopVoiceCapture();
     setIsVoiceListening(false);
+    setVoiceSummary(null);
+    setDetectedMode(null);
     setStep(1);
     setName('');
     setPhone('');
@@ -149,25 +155,98 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
     onClose();
   };
 
-  const applySpokenFields = (spoken: string, parsedName?: string | null) => {
+  const toAsciiDigits = (input: string) =>
+    input
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+
+  const applySpokenFields = (spoken: string, parsed?: ParsedEntry | null) => {
     const cleaned = spoken.trim();
-    const digitsOnly = cleaned.replace(/[\s\-()]/g, '');
+    const ascii = toAsciiDigits(cleaned);
+    const digitsOnly = ascii.replace(/[\s\-()]/g, '');
+    const filledParts: string[] = [];
+
+    // 1. Extract Pakistani mobile number if spoken
     const phoneMatch = digitsOnly.match(/(?:\+?92|0)?3\d{9}/);
     if (phoneMatch) {
-      setPhone(formatPkPhoneDisplay(phoneMatch[0]));
+      const formatted = formatPkPhoneDisplay(phoneMatch[0]);
+      setPhone(formatted);
+      setPhoneError(null);
+      filledParts.push(`Phone: ${formatted}`);
     }
-    if (parsedName && parsedName.trim()) {
-      setName(parsedName.trim());
-      return true;
-    }
-    if (cleaned) {
-      const namePart = cleaned.replace(/(?:\+?92|0)?3[\d\s\-]{9,13}/, '').trim();
-      if (namePart) {
+
+    // 2. Customer name
+    const parsedName = parsed?.customer_name?.value?.trim();
+    if (parsedName) {
+      setName(parsedName);
+      setNameError(null);
+      filledParts.push(`Naam: ${parsedName}`);
+    } else if (cleaned) {
+      // Only fallback to transcript text if it's short and not a full ledger sentence
+      const namePart = ascii
+        .replace(/(?:\+?92|0)?3[\d\s\-]{9,13}/, '')
+        .split(/\b(?:ko|se|ne|ka|ki|ke|hazar|lakh|kist|advance|rupay|rs)\b/i)[0]
+        .trim();
+      if (namePart && namePart.split(/\s+/).length <= 3) {
         setName(namePart);
-        return true;
+        setNameError(null);
+        filledParts.push(`Naam: ${namePart}`);
       }
     }
-    return Boolean(phoneMatch);
+
+    // 3. Auto-fill Cash & Kistein fields from Gemini ParsedEntry
+    if (parsed) {
+      if (parsed.total_amount?.value && parsed.total_amount.value > 0) {
+        const amtStr = String(Math.round(parsed.total_amount.value));
+        setCashAmount(amtStr);
+        setKulRaqam(amtStr);
+        setCashAmtError(null);
+        filledParts.push(`Rs ${Number(amtStr).toLocaleString('en-US')}`);
+      }
+      if (parsed.advance_amount?.value !== null && parsed.advance_amount?.value !== undefined && parsed.advance_amount.value >= 0) {
+        setAdvance(String(Math.round(parsed.advance_amount.value)));
+        if (parsed.advance_amount.value > 0) {
+          filledParts.push(`Adv: Rs ${Math.round(parsed.advance_amount.value).toLocaleString('en-US')}`);
+        }
+      }
+      if (parsed.installment_count?.value && parsed.installment_count.value >= 1) {
+        setKitniKistein(String(parsed.installment_count.value));
+        filledParts.push(`${parsed.installment_count.value} kistein`);
+      }
+      if (parsed.frequency?.value) {
+        setFrequency(parsed.frequency.value);
+      }
+      if (parsed.first_due_date?.value && /^\d{4}-\d{2}-\d{2}$/.test(parsed.first_due_date.value)) {
+        setFirstDue(parsed.first_due_date.value);
+      }
+      if (parsed.item_note?.value?.trim()) {
+        setCashNote(parsed.item_note.value.trim());
+        setCustomerNotes((prev) => prev || parsed.item_note.value!.trim());
+      }
+    }
+
+    // 4. Detect mode (cash vs kistein) so Step 2 is skipped when clearly spoken
+    const hasKistWord = /(kist|kiston|kistein|qist|installment|قسط)/i.test(cleaned);
+    const hasCashWord = /\b(cash|naqad|udhaar|udhar)\b|نقد|ادھار/i.test(cleaned);
+    if (
+      parsed?.intent === 'installment_plan' ||
+      (parsed?.installment_count?.value && parsed.installment_count.value >= 1) ||
+      hasKistWord
+    ) {
+      setDetectedMode('kistein');
+      filledParts.push('Kistein');
+    } else if (parsed?.intent === 'credit_sale' || hasCashWord) {
+      setDetectedMode('cash');
+      filledParts.push('Cash');
+    } else {
+      setDetectedMode(null);
+    }
+
+    if (filledParts.length > 0) {
+      setVoiceSummary(`Fill ho gaya: ${filledParts.join(' • ')}`);
+      return true;
+    }
+    return false;
   };
 
   const finishWebVoice = async () => {
@@ -218,10 +297,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
         currentDate: getTodayIso(),
       });
       if (parsed) {
-        applied = applySpokenFields(
-          parsed.transcript || liveTranscript,
-          parsed.customer_name.value,
-        );
+        applied = applySpokenFields(parsed.transcript || liveTranscript, parsed);
       } else if (liveTranscript) {
         applied = applySpokenFields(liveTranscript);
       }
@@ -229,8 +305,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
 
     setIsVoiceListening(false);
     if (!applied) {
-      setName('Imran Bhai');
-      setPhone('0312 8899000');
+      setNameError('Awaaz sahi samajh nahi aayi — naam likh dein ya dobara bolein');
     }
   };
 
@@ -268,8 +343,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
         } catch {
           stopVoiceCapture();
           setIsVoiceListening(false);
-          setName('Imran Bhai');
-          setPhone('0312 8899000');
+          setPhoneError('Mic access nahi mila — permission check karein');
           return;
         }
       }
@@ -331,9 +405,8 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
 
     voiceTimerRef.current = setTimeout(() => {
       setIsVoiceListening(false);
-      setName('Imran Bhai');
-      setPhone('0312 8899000');
-    }, 1400);
+      setVoiceSummary('Phone par bol kar likhne ke liye Home ka mic button use karein ya yahan type karein.');
+    }, 600);
   };
 
   const handlePhoneBlur = () => {
@@ -368,7 +441,30 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
       return;
     }
 
-    setStep(2);
+    const nextStep: Step =
+      detectedMode === 'kistein' ? '3b' : detectedMode === 'cash' ? '3a' : 2;
+
+    // Warn (but still allow) if another customer already has the same name
+    const cleanName = name.trim();
+    const sameName = existing.find(
+      (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase(),
+    );
+    if (sameName) {
+      const title = 'Yeh naam pehle se mojood hai';
+      const msg = `"${cleanName}" naam ka grahak pehle se add hai.\n\nBehtar hai ke same naam na rakhein aur aage koi choti nishani likh dein (jaise: ${cleanName} 2, ${cleanName} Mobile, ya ilaqe ka naam) taake baad mein confusion na ho.\n\nKya aap phir bhi isi naam se add karna chahte hain?`;
+      if (Platform.OS === 'web') {
+        const proceed = typeof window !== 'undefined' ? window.confirm(`${title}\n\n${msg}`) : true;
+        if (proceed) setStep(nextStep);
+      } else {
+        Alert.alert(title, msg, [
+          { text: 'Naam badlein', style: 'cancel' },
+          { text: 'Phir bhi add karein', onPress: () => setStep(nextStep) },
+        ]);
+      }
+      return;
+    }
+
+    setStep(nextStep);
   };
 
   const saveCash = async () => {
@@ -487,7 +583,7 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
       const custId = generateId('cust');
       const planId = generateId('plan');
 
-      const { plan, installments, creditSaleEntry, advancePaymentEntry } = createPlan({
+      const { plan, installments } = createPlan({
         id: planId,
         customerId: custId,
         totalPaisa,
@@ -522,10 +618,6 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
       }
 
       await LedgerEntryStorage.savePlan(res.customer.id, plan, [...installments]);
-      await LedgerEntryStorage.addEntry(creditSaleEntry);
-      if (advancePaymentEntry) {
-        await LedgerEntryStorage.addEntry(advancePaymentEntry);
-      }
 
       onCustomerAdded(res.customer);
       reset();
@@ -626,6 +718,13 @@ export function AddCustomerModal({ visible, onClose, onCustomerAdded }: Props) {
                     {isVoiceListening ? t.addCustListeningBtn : t.addCustSpeakBtn}
                   </Text>
                 </Pressable>
+                {voiceSummary ? (
+                  <Text style={styles.hintText}>{voiceSummary}</Text>
+                ) : (
+                  <Text style={styles.hintText}>
+                    Example: Ali 03001234567, 20 hazar phone, 5 hazar advance, 5 kistein
+                  </Text>
+                )}
               </View>
 
               <View style={styles.fieldGroup}>
@@ -1226,5 +1325,6 @@ const styles = StyleSheet.create({
   },
   primaryBtnDisabled: { opacity: 0.6 },
   primaryBtnText: { fontSize: 15, fontWeight: '700', color: Colors.white },
+  hintText: { fontSize: 12, color: Colors.textSecondary, textAlign: 'center', marginTop: 6 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
 });

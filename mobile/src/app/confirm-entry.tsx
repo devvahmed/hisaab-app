@@ -376,10 +376,6 @@ export default function ConfirmEntryScreen() {
           result.plan,
           [...result.installments],
         );
-        const toSave = result.advancePaymentEntry
-          ? [result.creditSaleEntry, result.advancePaymentEntry]
-          : [result.creditSaleEntry];
-        await LedgerEntryStorage.appendEntries(selectedCustomer.id, toSave);
       }
 
       router.replace({
@@ -508,7 +504,7 @@ export default function ConfirmEntryScreen() {
           <Pressable
             style={({ pressed }) => [styles.selectorBtn, pressed && styles.pressed]}
             onPress={() => {
-              setPickerQuery('');
+              setPickerQuery(parsed?.customer_name.value || '');
               setPickerOpen(true);
             }}
             accessibilityRole="button"
