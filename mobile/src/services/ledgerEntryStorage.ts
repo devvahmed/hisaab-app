@@ -1,23 +1,24 @@
 /**
  * ledgerEntryStorage.ts
- * Persists LedgerEntry[], Plan, and Installment[] per customer.
- * Uses expo-secure-store on device, localStorage on web.
- * All money/schedule logic stays in src/ledger-engine/.
+ * Real Supabase-backed ledger & installment storage via FastAPI `/api/v1`.
+ * ZERO mock/demo seed data.
  */
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { formatIsoDate } from '@/ledger-engine';
 import type {
   AuditRecord,
+  Installment,
   LedgerEntry,
   Plan,
-  Installment,
   PlanWithInstallments,
 } from '@/ledger-engine';
+import { apiRequest } from './apiClient';
+import { AuthStorage } from './authStorage';
 
-const ENTRIES_KEY = 'sbortix_ledger_entries_v4';
-const PLANS_KEY   = 'sbortix_plans_v4';
-const AUDIT_KEY   = 'sbortix_audit_log_v4';
+const ENTRIES_CACHE_KEY = 'sbortix_ledger_entries_cache_v1';
+const PLANS_CACHE_KEY = 'sbortix_plans_cache_v1';
+const AUDIT_CACHE_KEY = 'sbortix_audit_cache_v1';
 
 type EntriesStore = Record<string, LedgerEntry[]>;
 interface PlanRecord {
@@ -26,29 +27,95 @@ interface PlanRecord {
 }
 type PlansStore = Record<string, PlanRecord>;
 
-let _entries: EntriesStore | null = null;
-let _plans: PlansStore | null = null;
-let _audit: AuditRecord[] | null = null;
+let _entries: EntriesStore = {};
+let _plans: PlansStore = {};
+let _audit: AuditRecord[] = [];
 let _idCounter = 0;
 
-/** Local calendar date formatted as "YYYY-MM-DD" (passed into ledger-engine). */
+interface BackendEntry {
+  id: string;
+  customer_id: string;
+  type: LedgerEntry['type'];
+  direction?: LedgerEntry['direction'];
+  amount_paisa: number;
+  plan_id: string | null;
+  reverses_entry_id: string | null;
+  note: string;
+  source: LedgerEntry['source'];
+  created_at: string;
+}
+
+interface BackendInstallment {
+  id: string;
+  plan_id: string;
+  seq: number;
+  due_date: string;
+  amount_paisa: number;
+  paid_paisa: number;
+  status: Installment['status'];
+}
+
+interface BackendPlan {
+  id: string;
+  customer_id: string;
+  total_paisa: number;
+  advance_paisa: number;
+  count: number;
+  frequency: Plan['frequency'];
+  custom_day: number | null;
+  first_due_date: string;
+  status: Plan['status'];
+  installments: BackendInstallment[];
+}
+
+function mapEntry(be: BackendEntry): LedgerEntry {
+  return {
+    id: be.id,
+    customerId: be.customer_id,
+    type: be.type,
+    direction: be.direction ?? null,
+    amountPaisa: be.amount_paisa,
+    planId: be.plan_id,
+    reversesEntryId: be.reverses_entry_id,
+    note: be.note || '',
+    source: be.source,
+    createdAt: be.created_at.slice(0, 10),
+  };
+}
+
+function mapPlanRecord(bp: BackendPlan): PlanRecord {
+  return {
+    plan: {
+      id: bp.id,
+      customerId: bp.customer_id,
+      totalPaisa: bp.total_paisa,
+      advancePaisa: bp.advance_paisa,
+      count: bp.count,
+      frequency: bp.frequency,
+      customDay: bp.custom_day,
+      firstDueDate: bp.first_due_date,
+      status: bp.status,
+    },
+    installments: (bp.installments ?? []).map((i) => ({
+      id: i.id,
+      planId: i.plan_id,
+      seq: i.seq,
+      dueDate: i.due_date,
+      amountPaisa: i.amount_paisa,
+      paidPaisa: i.paid_paisa,
+      status: i.status,
+    })),
+  };
+}
+
 export function getTodayIso(): string {
   const now = new Date();
   return formatIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
 }
 
-/** Monotonic unique ID generator safe under same-millisecond calls. */
 export function generateId(prefix: string): string {
   _idCounter += 1;
   return `${prefix}_${Date.now()}_${_idCounter}_${Math.random().toString(36).slice(2, 6)}`;
-}
-
-async function getItem(key: string): Promise<string | null> {
-  if (Platform.OS === 'web') {
-    if (typeof localStorage === 'undefined') return null;
-    try { return localStorage.getItem(key); } catch { return null; }
-  }
-  try { return await SecureStore.getItemAsync(key); } catch { return null; }
 }
 
 async function setItem(key: string, value: string): Promise<void> {
@@ -60,162 +127,190 @@ async function setItem(key: string, value: string): Promise<void> {
   try { await SecureStore.setItemAsync(key, value); } catch {}
 }
 
-async function loadEntries(): Promise<EntriesStore> {
-  if (_entries) return _entries;
-  const raw = await getItem(ENTRIES_KEY);
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        _entries = parsed as EntriesStore;
-        return _entries;
-      }
-    } catch {}
-  }
-  _entries = {};
-  return _entries;
-}
-
-async function loadPlans(): Promise<PlansStore> {
-  if (_plans) return _plans;
-  const raw = await getItem(PLANS_KEY);
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        _plans = parsed as PlansStore;
-        return _plans;
-      }
-    } catch {}
-  }
-  _plans = {};
-  return _plans;
-}
-
-async function persistEntries(store: EntriesStore): Promise<void> {
-  _entries = store;
-  await setItem(ENTRIES_KEY, JSON.stringify(store));
-}
-
-async function persistPlans(store: PlansStore): Promise<void> {
-  _plans = store;
-  await setItem(PLANS_KEY, JSON.stringify(store));
-}
-
-async function loadAudit(): Promise<AuditRecord[]> {
-  if (_audit) return _audit;
-  const raw = await getItem(AUDIT_KEY);
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        _audit = parsed as AuditRecord[];
-        return _audit;
-      }
-    } catch {}
-  }
-  _audit = [];
-  return _audit;
-}
-
-async function persistAudit(records: AuditRecord[]): Promise<void> {
-  _audit = records;
-  await setItem(AUDIT_KEY, JSON.stringify(records));
-}
-
 export const LedgerEntryStorage = {
-  /** Returns all entries for a single customer (oldest first). */
   async getEntriesForCustomer(customerId: string): Promise<LedgerEntry[]> {
-    const store = await loadEntries();
-    return store[customerId] ?? [];
+    const session = await AuthStorage.getSession();
+    if (!session?.accessToken) return _entries[customerId] ?? [];
+
+    try {
+      const data = await apiRequest<{ items: BackendEntry[] }>(
+        `/api/v1/customers/${customerId}/ledger?limit=500`,
+      );
+      const mapped = data.items.map(mapEntry);
+      _entries[customerId] = mapped;
+      await setItem(ENTRIES_CACHE_KEY, JSON.stringify(_entries));
+      return mapped;
+    } catch {
+      return _entries[customerId] ?? [];
+    }
   },
 
-  /** Returns all entries across all customers (used by Home dashboard). */
   async getAllEntries(): Promise<LedgerEntry[]> {
-    const store = await loadEntries();
-    return Object.values(store).flat();
+    const session = await AuthStorage.getSession();
+    if (!session?.accessToken) return Object.values(_entries).flat();
+
+    try {
+      const custRes = await apiRequest<{ items: Array<{ id: string }> }>(
+        '/api/v1/customers?include_archived=true&limit=200',
+      );
+      const all: LedgerEntry[] = [];
+      for (const c of custRes.items) {
+        const entries = await this.getEntriesForCustomer(c.id);
+        all.push(...entries);
+      }
+      return all;
+    } catch {
+      return Object.values(_entries).flat();
+    }
   },
 
-  /** Appends a new entry for the given customer. */
   async addEntry(entry: LedgerEntry): Promise<void> {
-    const store = await loadEntries();
-    const existing = store[entry.customerId] ?? [];
-    await persistEntries({ ...store, [entry.customerId]: [...existing, entry] });
+    if (entry.type === 'reversal' && entry.reversesEntryId) {
+      await apiRequest(`/api/v1/ledger/entries/${entry.reversesEntryId}/reverse`, {
+        method: 'POST',
+        body: { reason: entry.note || 'Reversed by shopkeeper' },
+        idempotencyKey: `rev_${entry.id}`,
+      });
+    } else if (entry.type !== 'reversal') {
+      const res = await apiRequest<{ entry: BackendEntry }>('/api/v1/ledger/entries', {
+        method: 'POST',
+        body: {
+          customer_id: entry.customerId,
+          type: entry.type,
+          direction: entry.direction ?? undefined,
+          amount_paisa: entry.amountPaisa,
+          plan_id: entry.planId ?? undefined,
+          note: entry.note || '',
+          source: entry.source,
+        },
+        idempotencyKey: `ent_${entry.id}`,
+      });
+      const mapped = mapEntry(res.entry);
+      const existing = _entries[entry.customerId] ?? [];
+      _entries[entry.customerId] = [...existing, mapped];
+      await setItem(ENTRIES_CACHE_KEY, JSON.stringify(_entries));
+      return;
+    }
+    await this.getEntriesForCustomer(entry.customerId);
   },
 
-  /** Appends multiple entries atomically for a single customer (e.g. reversal + replacement). */
   async appendEntries(customerId: string, newEntries: readonly LedgerEntry[]): Promise<void> {
-    if (newEntries.length === 0) return;
-    const store = await loadEntries();
-    const existing = store[customerId] ?? [];
-    await persistEntries({ ...store, [customerId]: [...existing, ...newEntries] });
+    for (const entry of newEntries) {
+      await this.addEntry(entry);
+    }
+    await this.getEntriesForCustomer(customerId);
   },
 
-  /** Appends an immutable AuditRecord to the audit log. */
   async addAuditRecord(record: AuditRecord): Promise<void> {
-    const records = await loadAudit();
-    await persistAudit([...records, record]);
+    _audit = [..._audit, record];
+    await setItem(AUDIT_CACHE_KEY, JSON.stringify(_audit));
   },
 
-  /** Returns all saved audit log records (oldest first). */
   async getAuditRecords(): Promise<AuditRecord[]> {
-    return loadAudit();
+    return _audit;
   },
 
-  /** Returns the plan + installments for a customer, or null. */
+  async cachePlan(customerId: string, plan: Plan, installments: Installment[]): Promise<void> {
+    _plans[customerId] = { plan, installments };
+    await setItem(PLANS_CACHE_KEY, JSON.stringify(_plans));
+  },
+
   async getPlanForCustomer(customerId: string): Promise<PlanRecord | null> {
-    const store = await loadPlans();
-    return store[customerId] ?? null;
+    const session = await AuthStorage.getSession();
+    if (!session?.accessToken) return _plans[customerId] ?? null;
+
+    try {
+      const detail = await apiRequest<{ active_plan?: BackendPlan | null; plans?: BackendPlan[] }>(
+        `/api/v1/customers/${customerId}`,
+      );
+      const active = detail.active_plan ?? detail.plans?.[0] ?? null;
+      if (!active) {
+        delete _plans[customerId];
+        return null;
+      }
+      const rec = mapPlanRecord(active);
+      _plans[customerId] = rec;
+      await setItem(PLANS_CACHE_KEY, JSON.stringify(_plans));
+      return rec;
+    } catch {
+      return _plans[customerId] ?? null;
+    }
   },
 
-  /** Returns all saved plans + installments (used by Home dashboard). */
   async getAllPlans(): Promise<PlanWithInstallments[]> {
-    const store = await loadPlans();
-    return Object.values(store).map((rec) => ({
-      plan: rec.plan,
-      installments: rec.installments,
-    }));
+    const session = await AuthStorage.getSession();
+    if (!session?.accessToken) {
+      return Object.values(_plans).map((r) => ({ plan: r.plan, installments: r.installments }));
+    }
+
+    try {
+      const custRes = await apiRequest<{
+        items: Array<{ id: string; active_plan?: BackendPlan | null }>;
+      }>('/api/v1/customers?include_archived=false&limit=200');
+      const next: PlansStore = {};
+      for (const c of custRes.items) {
+        if (c.active_plan) {
+          next[c.id] = mapPlanRecord(c.active_plan);
+        }
+      }
+      _plans = next;
+      await setItem(PLANS_CACHE_KEY, JSON.stringify(_plans));
+      return Object.values(_plans).map((r) => ({ plan: r.plan, installments: r.installments }));
+    } catch {
+      return Object.values(_plans).map((r) => ({ plan: r.plan, installments: r.installments }));
+    }
   },
 
-  /** Saves (or replaces) the plan + installments for a customer. */
-  async savePlan(customerId: string, plan: Plan, installments: Installment[]): Promise<void> {
-    const store = await loadPlans();
-    await persistPlans({ ...store, [customerId]: { plan, installments } });
+  async savePlan(customerId: string, plan: Plan, _installments: Installment[]): Promise<void> {
+    const res = await apiRequest<{ plan: BackendPlan }>('/api/v1/installment-plans', {
+      method: 'POST',
+      body: {
+        customer_id: customerId,
+        total_paisa: plan.totalPaisa,
+        advance_paisa: plan.advancePaisa,
+        count: plan.count,
+        frequency: plan.frequency,
+        custom_day: plan.customDay ?? undefined,
+        first_due_date: plan.firstDueDate,
+        note: `${plan.count} installments plan`,
+        source: 'manual',
+      },
+      idempotencyKey: `plan_${plan.id}`,
+    });
+    _plans[customerId] = mapPlanRecord(res.plan);
+    await setItem(PLANS_CACHE_KEY, JSON.stringify(_plans));
   },
 
-  /** Replaces only the installments for an existing plan. */
   async updateInstallments(customerId: string, installments: Installment[]): Promise<void> {
-    const store = await loadPlans();
-    const rec = store[customerId];
-    if (!rec) return;
-    await persistPlans({ ...store, [customerId]: { ...rec, installments } });
+    const prev = _plans[customerId]?.installments ?? [];
+    for (const inst of installments) {
+      const old = prev.find((p) => p.id === inst.id);
+      if (old && old.dueDate !== inst.dueDate) {
+        await apiRequest(`/api/v1/installments/${inst.id}`, {
+          method: 'PATCH',
+          body: {
+            due_date: inst.dueDate,
+            reason: 'Rescheduled by shopkeeper',
+          },
+        });
+      }
+    }
+    if (_plans[customerId]) {
+      _plans[customerId] = { ..._plans[customerId], installments };
+      await setItem(PLANS_CACHE_KEY, JSON.stringify(_plans));
+    }
   },
 
-  /** Seeds demo data (called from CustomerStorage on first load / reset). */
-  async seedDemoData(
-    entries: Array<{ customerId: string; entry: LedgerEntry }>,
-    plans: Array<{ customerId: string; plan: Plan; installments: Installment[] }>,
-  ): Promise<void> {
-    const eStore: EntriesStore = {};
-    for (const { customerId, entry } of entries) {
-      eStore[customerId] = [...(eStore[customerId] ?? []), entry];
-    }
-    await persistEntries(eStore);
-
-    const pStore: PlansStore = {};
-    for (const { customerId, plan, installments } of plans) {
-      pStore[customerId] = { plan, installments };
-    }
-    await persistPlans(pStore);
+  async seedDemoData(): Promise<void> {
+    // Removed: app now runs strictly on real Supabase data.
   },
 
-  /** Clears all ledger entries, plans, and audit log records. */
   async clear(): Promise<void> {
     _entries = {};
     _plans = {};
     _audit = [];
-    await persistEntries({});
-    await persistPlans({});
-    await persistAudit([]);
+    await setItem(ENTRIES_CACHE_KEY, '{}');
+    await setItem(PLANS_CACHE_KEY, '{}');
+    await setItem(AUDIT_CACHE_KEY, '[]');
   },
 };

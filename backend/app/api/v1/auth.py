@@ -1,89 +1,74 @@
+"""Real DB-backed Auth endpoints (PRD Section 12, FR-01, FR-02, SEC-01)."""
 import logging
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Depends, status, Request
-from fastapi.responses import JSONResponse
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from datetime import timedelta
+from typing import Dict, List
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.deps import AuthContext, get_current_context
+from app.core.errors import api_error
+from app.core.ledger_math import write_audit_log
 from app.core.security import create_access_token, create_refresh_token, decode_token
+from app.db.models import Shop, User
+from app.db.session import get_db
 from app.schemas.auth import (
     OTPRequest,
     OTPRequestResponse,
     OTPVerifyRequest,
-    TokenResponse,
     RefreshTokenRequest,
+    TokenResponse,
     UserProfile,
-    APIErrorResponse,
-    APIErrorDetail,
 )
 
 logger = logging.getLogger("sbortix.auth")
-logging.basicConfig(level=logging.INFO)
-
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-security = HTTPBearer(auto_error=False)
 
-# In-memory rate limiting store: phone -> list of timestamp floats (SEC-01: 5 attempts per number per hour)
+# In-memory short-lived OTP store & rate-limit tracker (replaced by SMS gateway + Redis in Step 5)
 _otp_attempts_tracker: Dict[str, List[float]] = {}
-
-# In-memory OTP storage: phone -> {"otp": "1234", "expires_at": timestamp}
 _otp_store: Dict[str, Dict[str, float | str]] = {}
 
-def generate_trace_id() -> str:
-    return uuid.uuid4().hex[:12]
 
 def check_rate_limit(phone: str) -> None:
-    """Enforces SEC-01: OTP login with rate limits (5 attempts per number per hour)."""
+    """Enforces SEC-01: max 5 OTP requests per phone per hour."""
     now = time.time()
     one_hour_ago = now - 3600.0
-    
-    # Filter out requests older than 1 hour
-    history = _otp_attempts_tracker.get(phone, [])
-    history = [t for t in history if t > one_hour_ago]
-    
+    history = [t for t in _otp_attempts_tracker.get(phone, []) if t > one_hour_ago]
     if len(history) >= settings.MAX_OTP_ATTEMPTS_PER_HOUR:
-        trace_id = generate_trace_id()
-        logger.warning(f"Rate limit exceeded for {phone}. Attempts in past hour: {len(history)}")
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={
-                "code": "RATE_LIMIT_EXCEEDED",
-                "message": f"Too many OTP requests. Maximum {settings.MAX_OTP_ATTEMPTS_PER_HOUR} attempts per hour allowed (SEC-01).",
-                "retryable": False,
-                "field": "phone",
-                "trace_id": trace_id,
-            },
+        raise api_error(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "RATE_LIMIT_EXCEEDED",
+            f"Too many OTP requests. Maximum {settings.MAX_OTP_ATTEMPTS_PER_HOUR} attempts per hour allowed.",
+            field="phone",
         )
-    
     history.append(now)
     _otp_attempts_tracker[phone] = history
 
-@router.post(
-    "/otp/request",
-    response_model=OTPRequestResponse,
-    summary="Request Phone OTP",
-    description="Validates Pakistani phone number (E.164, FR-05) and issues a 4-digit OTP. Development mode logs & returns mock OTP '1234'.",
-)
+
+def _build_user_profile(user: User, shop: Shop) -> UserProfile:
+    return UserProfile(
+        id=str(user.id),
+        phone=user.phone,
+        name=shop.owner_name or "",
+        store_name=shop.name or "",
+        role="merchant",
+        is_active=True,
+    )
+
+
+@router.post("/otp/request", response_model=OTPRequestResponse)
 def request_otp(body: OTPRequest):
     phone = body.phone
-
-    # SEC-01: Rate limit check (5 attempts per number per hour)
     check_rate_limit(phone)
 
-    # In dev mode, use fixed mock OTP "1234" per requirements
     otp_code = settings.FIXED_DEV_OTP if settings.DEV_MODE else "1234"
     expires_at = time.time() + (settings.OTP_EXPIRE_MINUTES * 60)
+    _otp_store[phone] = {"otp": otp_code, "expires_at": expires_at}
 
-    _otp_store[phone] = {
-        "otp": otp_code,
-        "expires_at": expires_at,
-    }
-
-    logger.info(f"[DEV MOCK] Fixed OTP '{otp_code}' generated for {phone}. Valid for {settings.OTP_EXPIRE_MINUTES} mins.")
-
+    logger.info("OTP generated for %s (valid %sm)", phone, settings.OTP_EXPIRE_MINUTES)
     return OTPRequestResponse(
         message="OTP sent successfully. Valid for 5 minutes.",
         phone=phone,
@@ -91,106 +76,136 @@ def request_otp(body: OTPRequest):
         dev_otp=otp_code if settings.DEV_MODE else None,
     )
 
-@router.post(
-    "/otp/verify",
-    response_model=TokenResponse,
-    summary="Verify OTP and Issue JWT Tokens",
-    description="Verifies the 4-digit OTP and issues a 15-min Access Token & 30-day Refresh Token (SEC-01, FR-01).",
-)
-def verify_otp(body: OTPVerifyRequest):
+
+@router.post("/otp/verify", response_model=TokenResponse)
+def verify_otp(body: OTPVerifyRequest, db: Session = Depends(get_db)):
     phone = body.phone
     submitted_otp = body.otp
     now = time.time()
 
     record = _otp_store.get(phone)
-    valid_otp = settings.FIXED_DEV_OTP  # Fixed dev OTP "1234" is always accepted in dev mode
-    
     is_valid = False
-    if submitted_otp == valid_otp:
+    if settings.DEV_MODE and submitted_otp == settings.FIXED_DEV_OTP:
         is_valid = True
     elif record and record.get("otp") == submitted_otp and now <= float(record.get("expires_at", 0)):
         is_valid = True
 
     if not is_valid:
-        trace_id = generate_trace_id()
-        logger.warning(f"Failed OTP verification attempt for {phone} with code {submitted_otp}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "INVALID_OTP",
-                "message": "The OTP code provided is incorrect or has expired. Please check and try again.",
-                "retryable": True,
-                "field": "otp",
-                "trace_id": trace_id,
-            },
+        raise api_error(
+            status.HTTP_401_UNAUTHORIZED,
+            "INVALID_OTP",
+            "The OTP code provided is incorrect or has expired. Please check and try again.",
+            retryable=True,
+            field="otp",
         )
 
-    # Consume OTP once verified
-    if phone in _otp_store:
-        del _otp_store[phone]
+    _otp_store.pop(phone, None)
 
-    # Deterministic mock merchant profile (PRD Rashid Bhai persona)
-    user_id = f"usr_{phone.replace('+', '')[-6:]}"
-    user_profile = UserProfile(
-        id=user_id,
-        phone=phone,
-        name="راشد بھائی • Rashid Bhai",
-        store_name="راشد موبائل و جنرل اسٹور • Rashid Mobile & General Store",
-        role="merchant",
-        is_active=True,
-    )
+    # Real DB lookup or creation for User + default Shop
+    user = db.query(User).filter(User.phone == phone).first()
+    is_new_user = False
+    if not user:
+        is_new_user = True
+        user = User(phone=phone)
+        db.add(user)
+        db.flush()
 
-    # SEC-01 & FR-01: 15-minute access token, 30-day refresh token
+        shop = Shop(
+            owner_id=user.id,
+            name="",
+            owner_name="",
+            city="Karachi",
+            currency="PKR",
+        )
+        db.add(shop)
+        db.flush()
+
+        write_audit_log(
+            db,
+            shop_id=shop.id,
+            actor_id=user.id,
+            action="user.created",
+            entity="user",
+            entity_id=user.id,
+            after={"phone": phone, "shop_id": str(shop.id)},
+        )
+        db.commit()
+        db.refresh(user)
+        db.refresh(shop)
+    else:
+        shop = db.query(Shop).filter(Shop.owner_id == user.id).order_by(Shop.created_at.asc()).first()
+        if not shop:
+            is_new_user = True
+            shop = Shop(owner_id=user.id, name="", owner_name="", city="Karachi", currency="PKR")
+            db.add(shop)
+            db.commit()
+            db.refresh(shop)
+        elif not shop.name.strip():
+            is_new_user = True
+
+    user_profile = _build_user_profile(user, shop)
+
     access_token = create_access_token(
-        subject=user_id,
+        subject=str(user.id),
         payload={
-            "phone": phone,
-            "name": user_profile.name,
-            "store_name": user_profile.store_name,
-            "role": user_profile.role,
+            "phone": user.phone,
+            "shop_id": str(shop.id),
+            "role": "merchant",
         },
         expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
     )
-
     refresh_token = create_refresh_token(
-        subject=user_id,
+        subject=str(user.id),
         expires_delta=timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
     )
-
-    logger.info(f"Successfully authenticated {phone}. Issued access token (15m) and refresh token (30d).")
 
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         token_type="bearer",
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,  # 900 seconds
-        refresh_expires_in=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,  # 2,592,000 seconds
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        refresh_expires_in=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
         user=user_profile,
     )
 
-@router.post(
-    "/refresh",
-    summary="Refresh Access Token",
-    description="Exchange a valid 30-day refresh token for a fresh 15-minute access token without re-authenticating.",
-)
-def refresh_token(body: RefreshTokenRequest):
+
+@router.post("/refresh")
+def refresh_token(body: RefreshTokenRequest, db: Session = Depends(get_db)):
     decoded = decode_token(body.refresh_token)
     if not decoded or decoded.get("type") != "refresh":
-        trace_id = generate_trace_id()
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "INVALID_REFRESH_TOKEN",
-                "message": "Refresh token is invalid or expired. Please log in again.",
-                "retryable": False,
-                "field": "refresh_token",
-                "trace_id": trace_id,
-            },
+        raise api_error(
+            status.HTTP_401_UNAUTHORIZED,
+            "INVALID_REFRESH_TOKEN",
+            "Refresh token is invalid or expired. Please log in again.",
+            field="refresh_token",
         )
 
-    user_id = decoded["sub"]
+    try:
+        user_uuid = uuid.UUID(str(decoded["sub"]))
+    except (KeyError, ValueError):
+        raise api_error(
+            status.HTTP_401_UNAUTHORIZED,
+            "INVALID_REFRESH_TOKEN",
+            "Refresh token subject is invalid.",
+            field="refresh_token",
+        )
+
+    user = db.query(User).filter(User.id == user_uuid).first()
+    if not user:
+        raise api_error(
+            status.HTTP_401_UNAUTHORIZED,
+            "USER_NOT_FOUND",
+            "User account no longer exists.",
+        )
+
+    shop = db.query(Shop).filter(Shop.owner_id == user.id).order_by(Shop.created_at.asc()).first()
     new_access_token = create_access_token(
-        subject=user_id,
+        subject=str(user.id),
+        payload={
+            "phone": user.phone,
+            "shop_id": str(shop.id) if shop else "",
+            "role": "merchant",
+        },
         expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
     )
 
@@ -200,43 +215,25 @@ def refresh_token(body: RefreshTokenRequest):
         "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     }
 
-@router.get(
-    "/me",
-    summary="Get Current Authenticated Merchant Profile",
-    description="Returns current merchant details from the validated Bearer Access Token.",
-)
-def get_me(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
-    if not credentials:
-        trace_id = generate_trace_id()
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "AUTH_REQUIRED",
-                "message": "Authorization Bearer token required.",
-                "retryable": False,
-                "field": "Authorization",
-                "trace_id": trace_id,
-            },
-        )
 
-    token = credentials.credentials
-    decoded = decode_token(token)
-    if not decoded or decoded.get("type") != "access":
-        trace_id = generate_trace_id()
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "INVALID_ACCESS_TOKEN",
-                "message": "Access token is invalid or expired.",
-                "retryable": False,
-                "field": "Authorization",
-                "trace_id": trace_id,
-            },
-        )
-
+@router.get("/me")
+def get_me(ctx: AuthContext = Depends(get_current_context)):
     return {
         "authenticated": True,
-        "user_id": decoded.get("sub"),
-        "payload": decoded,
+        "user": {
+            "id": str(ctx.user.id),
+            "phone": ctx.user.phone,
+            "name": ctx.shop.owner_name,
+            "store_name": ctx.shop.name,
+            "city": ctx.shop.city,
+            "role": "merchant",
+        },
+        "shop": {
+            "id": str(ctx.shop.id),
+            "name": ctx.shop.name,
+            "owner_name": ctx.shop.owner_name,
+            "city": ctx.shop.city,
+            "currency": ctx.shop.currency,
+        },
+        "is_new_user": not bool(ctx.shop.name.strip()),
     }
-
