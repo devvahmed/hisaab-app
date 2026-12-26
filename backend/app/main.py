@@ -6,6 +6,12 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.api.v1.auth import router as auth_v1_router
+from app.api.v1.customers import router as customers_v1_router
+from app.api.v1.dashboard import router as dashboard_v1_router
+from app.api.v1.installments import router as installments_v1_router
+from app.api.v1.ledger import router as ledger_v1_router
+from app.api.v1.reminders import router as reminders_v1_router
+from app.api.v1.shop import router as shop_v1_router
 from app.api.v1.voice import router as voice_v1_router
 
 app = FastAPI(
@@ -23,12 +29,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 # PRD Section 12 Error Format Handler for HTTPException
 @app.exception_handler(HTTPException)
 async def custom_http_exception_handler(request: Request, exc: HTTPException):
     if isinstance(exc.detail, dict) and "code" in exc.detail:
         return JSONResponse(status_code=exc.status_code, content={"error": exc.detail})
-    
+
     trace_id = uuid.uuid4().hex[:12]
     return JSONResponse(
         status_code=exc.status_code,
@@ -42,6 +49,7 @@ async def custom_http_exception_handler(request: Request, exc: HTTPException):
             }
         },
     )
+
 
 # PRD Section 12 Error Format Handler for Validation Errors
 @app.exception_handler(RequestValidationError)
@@ -68,12 +76,23 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         },
     )
 
-# 1. Mount at /api/v1 (PRD Section 12 Specification: Base path /api/v1)
-app.include_router(auth_v1_router, prefix="/api/v1")
-app.include_router(voice_v1_router, prefix="/api/v1")
 
-# 2. Also mount at root for direct /auth convenience
+# Mount all v1 routers at /api/v1 (PRD Section 12)
+for r in (
+    auth_v1_router,
+    shop_v1_router,
+    customers_v1_router,
+    ledger_v1_router,
+    installments_v1_router,
+    dashboard_v1_router,
+    reminders_v1_router,
+    voice_v1_router,
+):
+    app.include_router(r, prefix="/api/v1")
+
+# Convenience mount for direct /auth
 app.include_router(auth_v1_router)
+
 
 @app.get("/")
 def root():
@@ -84,13 +103,15 @@ def root():
         "api_v1": "/api/v1",
         "docs": "/docs",
         "dev_mode": settings.DEV_MODE,
-        "fixed_dev_otp": settings.FIXED_DEV_OTP,
     }
+
 
 @app.get("/health")
 def health():
     return {"status": "healthy"}
 
+
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)

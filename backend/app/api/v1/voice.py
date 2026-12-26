@@ -1,21 +1,29 @@
 """
-Voice parse endpoint (PRD Section 8 & 12): POST /api/v1/voice/parse.
-
-Uses the provider-agnostic `ai-service/` layer (Groq Whisper + Gemini Flash,
-with MockProvider fallback in dev/CI or when keys are missing).
+DB-backed Voice parse & confirm endpoints (PRD Section 8 & 12):
+- POST /api/v1/voice/parse
+- POST /api/v1/voice/{voice_request_id}/confirm
 """
 import asyncio
 import json
 import logging
 import sys
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.deps import AuthContext, get_current_context
+from app.core.errors import api_error
+from app.core.idempotency import get_idempotent_response, store_idempotent_response
+from app.core.ledger_math import write_audit_log
+from app.db.models import Customer, VoiceRequest
+from app.db.session import get_db
 
 # Make sibling `ai-service/` importable as a clean package boundary
 AI_SERVICE_DIR = Path(__file__).resolve().parents[4] / "ai-service"
@@ -31,25 +39,21 @@ from schemas import CustomerCandidate, ParsedEntry, ShopContext  # noqa: E402
 logger = logging.getLogger("sbortix.voice")
 router = APIRouter(prefix="/voice", tags=["Voice AI"])
 
-# In-memory daily cap tracker per shop (PRD Section 8 cost guard: default 200/day)
-_daily_voice_counts: Dict[str, int] = {}
 
-
-def _check_daily_cap(shop_key: str) -> None:
-    today_key = f"{shop_key}:{date.today().isoformat()}"
-    count = _daily_voice_counts.get(today_key, 0)
+def _check_daily_cap_db(db: Session, shop_id: uuid.UUID) -> None:
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    count = (
+        db.query(func.count(VoiceRequest.id))
+        .filter(VoiceRequest.shop_id == shop_id, VoiceRequest.created_at >= today_start)
+        .scalar()
+        or 0
+    )
     if count >= settings.DAILY_VOICE_CAP_PER_SHOP:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={
-                "code": "VOICE_QUOTA_EXCEEDED",
-                "message": "Daily voice request cap reached for this shop.",
-                "retryable": False,
-                "field": None,
-                "trace_id": uuid.uuid4().hex[:12],
-            },
+        raise api_error(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "VOICE_QUOTA_EXCEEDED",
+            "Daily voice request cap reached for this shop.",
         )
-    _daily_voice_counts[today_key] = count + 1
 
 
 def build_voice_pipeline() -> VoicePipeline:
@@ -80,11 +84,11 @@ def _parse_customers_json(raw: Optional[str]) -> List[CustomerCandidate]:
         items = json.loads(raw)
         if not isinstance(items, list):
             return []
-        out: List[CustomerCandidate] = []
-        for item in items:
-            if isinstance(item, dict) and item.get("id") and item.get("name"):
-                out.append(CustomerCandidate(id=str(item["id"]), name=str(item["name"])))
-        return out
+        return [
+            CustomerCandidate(id=str(item["id"]), name=str(item["name"]))
+            for item in items
+            if isinstance(item, dict) and item.get("id") and item.get("name")
+        ]
     except Exception:
         return []
 
@@ -96,28 +100,31 @@ async def parse_voice_entry(
     shop_customers: Optional[str] = Form(default=None),
     current_date: Optional[str] = Form(default=None),
     language_hint: Optional[str] = Form(default=None),
-    shop_id: str = Form(default="default_shop"),
+    consent_training: bool = Form(default=False),
+    ctx: AuthContext = Depends(get_current_context),
+    db: Session = Depends(get_db),
 ):
-    """
-    Accepts either an uploaded audio file (m4a/wav/webm) or a raw transcript,
-    runs STT -> EntityParser -> customer resolution -> business validation
-    with an 8-second end-to-end timeout (PRD Section 8).
-    """
     if audio is None and not (transcript and transcript.strip()):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "MISSING_AUDIO_OR_TRANSCRIPT",
-                "message": "Provide either an audio file or a transcript.",
-                "retryable": False,
-                "field": "audio",
-                "trace_id": uuid.uuid4().hex[:12],
-            },
+        raise api_error(
+            status.HTTP_400_BAD_REQUEST,
+            "MISSING_AUDIO_OR_TRANSCRIPT",
+            "Provide either an audio file or a transcript.",
+            field="audio",
         )
 
-    _check_daily_cap(shop_id)
+    _check_daily_cap_db(db, ctx.shop.id)
 
-    candidates = _parse_customers_json(shop_customers)
+    # Always prefer real shop customers from Postgres for accurate matching
+    db_customers = (
+        db.query(Customer)
+        .filter(Customer.shop_id == ctx.shop.id, Customer.archived_at.is_(None))
+        .all()
+    )
+    if db_customers:
+        candidates = [CustomerCandidate(id=str(c.id), name=c.name) for c in db_customers]
+    else:
+        candidates = _parse_customers_json(shop_customers)
+
     context = ShopContext(
         customer_names=candidates,
         current_date=current_date or date.today().isoformat(),
@@ -152,29 +159,100 @@ async def parse_voice_entry(
     except asyncio.TimeoutError:
         logger.warning("Voice parse timed out after 8s; returning manual fallback")
         fallback_text = (transcript or "").strip()
-        fallback = MockEntityParser().parse(fallback_text, context) if fallback_text else ParsedEntry()
-        return {
-            "voice_request_id": f"vr_{uuid.uuid4().hex[:12]}",
-            "provider": "timeout_fallback",
-            "latency_ms": 8000,
-            "parsed": fallback.model_dump(),
-        }
+        parsed = MockEntityParser().parse(fallback_text, context) if fallback_text else ParsedEntry()
+        provider = "timeout_fallback"
+        latency_ms = 8000
     except Exception as exc:
         logger.exception("Voice parse error: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "code": "VOICE_PARSE_FAILED",
-                "message": "Could not parse voice entry; please enter manually.",
-                "retryable": True,
-                "field": None,
-                "trace_id": uuid.uuid4().hex[:12],
-            },
+        raise api_error(
+            status.HTTP_502_BAD_GATEWAY,
+            "VOICE_PARSE_FAILED",
+            "Could not parse voice entry; please enter manually.",
+            retryable=True,
         )
 
+    parsed_dict = parsed.model_dump()
+    vr = VoiceRequest(
+        shop_id=ctx.shop.id,
+        audio_url=None,
+        transcript=parsed.transcript or (transcript or ""),
+        parsed_json=parsed_dict,
+        provider=provider,
+        latency_ms=latency_ms,
+        consent_training=bool(consent_training),
+    )
+    db.add(vr)
+    db.commit()
+    db.refresh(vr)
+
     return {
-        "voice_request_id": f"vr_{uuid.uuid4().hex[:12]}",
+        "voice_request_id": str(vr.id),
         "provider": provider,
         "latency_ms": latency_ms,
-        "parsed": parsed.model_dump(),
+        "parsed": parsed_dict,
     }
+
+
+class VoiceConfirmRequest(BaseModel):
+    final_json: dict[str, Any] = Field(default_factory=dict)
+    ledger_entry_id: Optional[str] = None
+    consent_training: Optional[bool] = None
+
+
+@router.post("/{voice_request_id}/confirm")
+def confirm_voice_entry(
+    voice_request_id: uuid.UUID,
+    body: VoiceConfirmRequest,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    ctx: AuthContext = Depends(get_current_context),
+    db: Session = Depends(get_db),
+):
+    cached = get_idempotent_response(db, ctx.shop.id, idempotency_key)
+    if cached:
+        return cached[1]
+
+    vr = (
+        db.query(VoiceRequest)
+        .filter(VoiceRequest.id == voice_request_id, VoiceRequest.shop_id == ctx.shop.id)
+        .first()
+    )
+    if not vr:
+        raise api_error(
+            status.HTTP_404_NOT_FOUND,
+            "VOICE_REQUEST_NOT_FOUND",
+            "Voice request not found for this shop.",
+        )
+
+    final_payload = dict(body.final_json)
+    if body.ledger_entry_id:
+        final_payload["ledger_entry_id"] = body.ledger_entry_id
+    vr.final_json = final_payload
+    if body.consent_training is not None:
+        vr.consent_training = body.consent_training
+
+    write_audit_log(
+        db,
+        shop_id=ctx.shop.id,
+        actor_id=ctx.user.id,
+        action="voice.confirmed",
+        entity="voice_request",
+        entity_id=vr.id,
+        after=final_payload,
+    )
+
+    resp = {
+        "voice_request_id": str(vr.id),
+        "confirmed": True,
+        "final_json": vr.final_json,
+    }
+    store_idempotent_response(
+        db,
+        ctx.shop.id,
+        idempotency_key,
+        "POST",
+        f"/api/v1/voice/{voice_request_id}/confirm",
+        200,
+        resp,
+    )
+    db.commit()
+    return resp

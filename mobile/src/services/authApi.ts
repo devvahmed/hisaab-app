@@ -1,5 +1,9 @@
+/**
+ * Real Backend Auth & Shop Setup Service (`POST /api/v1/auth/*`, `PUT /api/v1/shop`).
+ */
 import { AuthConfig } from '@/constants/config';
-import { UserSession } from './authStorage';
+import { ApiError, apiRequest } from './apiClient';
+import { AuthStorage, UserSession } from './authStorage';
 
 export interface RequestOtpResponse {
   success: boolean;
@@ -11,6 +15,8 @@ export interface VerifyOtpResponse {
   success: boolean;
   accessToken?: string;
   refreshToken?: string;
+  user?: UserSession;
+  isNewUser?: boolean;
   error?: string;
 }
 
@@ -27,48 +33,76 @@ export interface SaveShopResponse {
   error?: string;
 }
 
-/**
- * Auth & Shop Setup Service (Phase 1: Local/Mock implementation).
- * Uses AuthConfig.DEV_FIXED_OTP flag so real SMS/API can replace this in Phase 2.
- */
+interface BackendTokenResponse {
+  access_token: string;
+  refresh_token: string;
+  user: {
+    id: string;
+    phone: string;
+    name: string;
+    store_name: string;
+    role: 'merchant';
+  };
+}
+
+interface BackendShopResponse {
+  id: string;
+  owner_id: string;
+  name: string;
+  owner_name: string;
+  city: string;
+  currency: string;
+}
+
 export const AuthApi = {
   async requestOtp(phone: string): Promise<RequestOtpResponse> {
-    // When DEV_FIXED_OTP flag is enabled, skip any external SMS gateway call.
-    if (AuthConfig.DEV_FIXED_OTP) {
-      return {
-        success: true,
-        phone,
-      };
+    try {
+      await apiRequest('/api/v1/auth/otp/request', {
+        method: 'POST',
+        body: { phone },
+        skipAuth: true,
+      });
+      return { success: true, phone };
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : 'NETWORK_ERROR';
+      return { success: false, phone, error: code };
     }
-
-    // Phase 2 real SMS gateway integration goes here.
-    return {
-      success: true,
-      phone,
-    };
   },
 
-  async verifyOtp(_phone: string, otp: string): Promise<VerifyOtpResponse> {
-    if (AuthConfig.DEV_FIXED_OTP) {
-      const isMatch = otp.trim() === AuthConfig.DEV_FIXED_OTP_VALUE;
-      if (!isMatch) {
-        return {
-          success: false,
-          error: 'INVALID_OTP',
-        };
-      }
+  async verifyOtp(phone: string, otp: string): Promise<VerifyOtpResponse> {
+    try {
+      const data = await apiRequest<BackendTokenResponse>('/api/v1/auth/otp/verify', {
+        method: 'POST',
+        body: { phone, otp: otp.trim() },
+        skipAuth: true,
+      });
+
+      const user: UserSession = {
+        id: data.user.id,
+        phone: data.user.phone,
+        name: data.user.name || '',
+        storeName: data.user.store_name || '',
+        city: AuthConfig.DEFAULT_CITY,
+        role: 'merchant',
+      };
+
+      await AuthStorage.saveAuthSession({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        user,
+      });
+
       return {
         success: true,
-        accessToken: 'mock_dev_access_token_15m',
-        refreshToken: 'mock_dev_refresh_token_30d',
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        user,
+        isNewUser: !user.storeName.trim(),
       };
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : 'INVALID_OTP';
+      return { success: false, error: code };
     }
-
-    // Phase 2 real backend verification goes here.
-    return {
-      success: false,
-      error: 'INVALID_OTP',
-    };
   },
 
   async saveShopProfile(params: SaveShopParams): Promise<SaveShopResponse> {
@@ -77,31 +111,49 @@ export const AuthApi = {
     const cleanCity = params.city.trim() || AuthConfig.DEFAULT_CITY;
 
     if (!cleanShop || !cleanOwner) {
-      return {
-        success: false,
-        error: 'SAVE_FAILED',
-      };
+      return { success: false, error: 'SAVE_FAILED' };
     }
 
-    return {
-      success: true,
-      user: {
-        id: `usr_${params.phone.replace(/[^0-9]/g, '').slice(-6)}`,
-        phone: params.phone,
-        name: cleanOwner,
-        storeName: cleanShop,
-        city: cleanCity,
+    try {
+      const shop = await apiRequest<BackendShopResponse>('/api/v1/shop', {
+        method: 'PUT',
+        body: {
+          name: cleanShop,
+          owner_name: cleanOwner,
+          city: cleanCity,
+          currency: 'PKR',
+        },
+      });
+
+      const session = await AuthStorage.getSession();
+      const user: UserSession = {
+        id: session?.user.id ?? shop.owner_id,
+        phone: session?.user.phone ?? params.phone,
+        name: shop.owner_name,
+        storeName: shop.name,
+        city: shop.city,
         role: 'merchant',
-      },
-    };
+      };
+
+      if (session) {
+        await AuthStorage.saveAuthSession({
+          ...session,
+          user,
+        });
+      }
+
+      return { success: true, user };
+    } catch {
+      return { success: false, error: 'SAVE_FAILED' };
+    }
   },
 
   getExistingUserProfile(phone: string): UserSession {
     return {
-      id: `usr_${phone.replace(/[^0-9]/g, '').slice(-6)}`,
+      id: '',
       phone,
-      name: 'راشد بھائی',
-      storeName: 'راشد جنرل اسٹور',
+      name: '',
+      storeName: '',
       city: AuthConfig.DEFAULT_CITY,
       role: 'merchant',
     };

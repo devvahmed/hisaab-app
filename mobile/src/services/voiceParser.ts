@@ -8,6 +8,7 @@
  */
 import { ApiConfig } from '@/constants/config';
 import type { PlanFrequency } from '@/ledger-engine';
+import { AuthStorage } from './authStorage';
 import type { Customer } from './customerStorage';
 
 export type VoiceIntent = 'credit_sale' | 'payment_received' | 'installment_plan' | 'unknown';
@@ -311,8 +312,14 @@ export async function parseVoiceWithBackend(params: {
   const timer = setTimeout(() => controller.abort(), ApiConfig.VOICE_TIMEOUT_MS);
 
   try {
+    const session = await AuthStorage.getSession();
+    const headers: Record<string, string> = {};
+    if (session?.accessToken) {
+      headers.Authorization = `Bearer ${session.accessToken}`;
+    }
     const resp = await fetch(`${ApiConfig.BASE_URL}/api/v1/voice/parse`, {
       method: 'POST',
+      headers,
       body: form,
       signal: controller.signal,
     });
